@@ -186,7 +186,7 @@ function codeStep() {
   const submit = h("button", { type: "submit", class: "primary" }, "Confirm booking");
   show(3,
     h("h2", {}, "Enter your code"),
-    h("p", {}, `We texted a 6-digit code to ${state.phone}. Your time isn't held until you confirm.`),
+    h("p", {}, `We texted a 6-digit code to ${state.phone.replace(/ /g, "\u00a0").replace(/-/g, "\u2011")}. Your time isn't held until you confirm.`),
     summary(),
     h("form", {
       onsubmit: async (e) => {

@@ -29,7 +29,7 @@ export async function api(path, { method = "GET", body } = {}) {
 }
 
 export const time = (sec, tz) =>
-  new Intl.DateTimeFormat("en-US", { timeZone: tz, hour: "numeric", minute: "2-digit" }).format(sec * 1000);
+  new Intl.DateTimeFormat("en-US", { timeZone: tz, hour: "numeric", minute: "2-digit" }).format(sec * 1000).replace(/\s/g, "\u00a0"); // keep "11:30 AM" on one line
 
 export const day = (sec, tz) =>
   new Intl.DateTimeFormat("en-US", { timeZone: tz, weekday: "long", month: "long", day: "numeric" }).format(sec * 1000);

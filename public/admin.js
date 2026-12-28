@@ -234,7 +234,7 @@ async function settingsScreen() {
       field("contact_text", "How to cancel or change (also in the confirmation text)", { maxLength: 160, placeholder: "e.g. Text Simon at 416-555-0123" })),
     h("div", { class: "item" },
       h("h2", {}, "Private address"),
-      h("p", { class: "muted" }, "Never shown on the website. Sent by text only where you tick below."),
+      h("p", { class: "muted" }, "Never shown on the website. Sent by text only where you switch it on below."),
       field("full_address", "Full address", { maxLength: 200 }),
       check("address_in_confirmation", "Include in the confirmation text"),
       check("address_in_reminders", "Include in reminder texts")),

@@ -1,9 +1,10 @@
 .wrap { max-width: 820px; }
 .bar {
-  position: sticky; top: 0; z-index: 2; display: flex; justify-content: space-between; align-items: center; padding: .75rem 1.25rem;
+  position: sticky; top: 0; z-index: 2; display: flex; gap: .6rem; align-items: center; padding: .75rem 1.25rem;
+  padding-top: calc(.75rem + env(safe-area-inset-top));
   background: var(--glass); border-bottom: 1px solid var(--hairline); -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur);
 }
-.bar h1 { margin: 0; font-size: 1.25rem; font-weight: 700; }
+.bar h1 { margin: 0 auto 0 0; font-size: 1.25rem; font-weight: 700; }
 nav {
   display: flex; gap: .15rem; overflow-x: auto; margin: .75rem 0 1.25rem; padding: .3rem; border-radius: 99px;
   background: var(--glass); border: 1px solid var(--edge); box-shadow: var(--shadow); scrollbar-width: none;
@@ -40,11 +41,39 @@ nav .chip.selected { background: #fff; color: var(--text); font-weight: 600; box
 .check input:checked { background: #34c759; }
 .check input:checked::after { transform: translateX(18px); }
 .actions .check { margin: 0 auto 0 0; }
+.payment { margin: .6rem 0 .2rem; padding-top: .7rem; border-top: 1px solid var(--hairline); }
+.payment > label { max-width: 160px; min-width: 110px; }
+.totals { display: flex; justify-content: space-around; text-align: center; }
+.totals div { display: flex; flex-direction: column; }
+.totals strong { font-size: 1.4rem; }
+.add { display: block; width: 100%; margin-bottom: 1rem; }
+.matches { display: flex; flex-wrap: wrap; gap: .4rem; margin: -.4rem 0 .9rem; }
+.matches:empty { display: none; }
+.item .check { margin-top: 1rem; }
 .message { white-space: pre-wrap; overflow-wrap: anywhere; }
 form.card { max-width: 380px; margin: 3rem auto; }
 form.card .primary { width: 100%; }
-@media (max-width: 520px) {
-  nav { border-radius: 18px; }
-  nav .chip { flex: none; }
+/* Phones */
+@media (max-width: 600px) {
+  .wrap { padding: .25rem .75rem calc(2rem + env(safe-area-inset-bottom)); }
+  .card, .item { border-radius: 20px; }
+  .item { padding: 1rem; }
+  /* All seven tabs visible at once, no sideways scrolling. */
+  nav { display: grid; grid-template-columns: repeat(4, 1fr); border-radius: 22px; }
+  nav .chip { padding: .6rem .1rem; font-size: .75rem; min-width: 0; }
+  .toolbar { display: grid; grid-template-columns: repeat(6, 1fr); }
+  .toolbar > label { grid-column: span 3; grid-row: 1; min-width: 0; }
+  .toolbar > button { grid-column: span 2; }
+  .status { display: grid; grid-template-columns: 1fr 1fr; }
+  .status > button { min-height: 44px; }
+  .payment > label { max-width: none; min-width: 0; flex: 1 1 40%; }
+  .payment > button { width: 100%; min-height: 44px; }
+  .payment { margin-bottom: .8rem; }
+  input[type=date], input[type=time] { min-height: 3rem; }
+  input[type=date], input[type=time] { min-width: 0; -webkit-appearance: none; appearance: none; }
   .weekday { grid-template-columns: 1fr; }
+  .window input { flex: 1 1 0; width: 0; min-width: 0; padding: .45rem .5rem; font-size: 1rem; }
+  .window input::-webkit-calendar-picker-indicator { display: none; }
+  .window button { flex: none; width: 36px; height: 36px; padding: 0; }
+  .totals strong { font-size: 1.15rem; }
 }

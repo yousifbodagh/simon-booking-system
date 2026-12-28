@@ -38,4 +38,6 @@ export const day = (sec, tz) =>
 export const calendarDate = (date, opts = { weekday: "short", month: "short", day: "numeric" }) =>
   new Intl.DateTimeFormat("en-US", { timeZone: "UTC", ...opts }).format(new Date(`${date}T12:00:00Z`));
 
+export const money = (cents) => `$${(cents / 100).toFixed(cents % 100 ? 2 : 0)}`;
+
 export const phone = (p) => p.replace(/^\+1(\d{3})(\d{3})(\d{4})$/, "($1) $2-$3");

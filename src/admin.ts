@@ -1,7 +1,11 @@
 import { getSettings, now } from "./db.ts";
 import type { Env } from "./env.ts";
 import { HttpError, json, readJson, str } from "./http.ts";
+import { bookingText } from "./messages.ts";
+import { normalizePhone } from "./phone.ts";
+import { createBooking, parsePeople } from "./public.ts";
 import { blocksFor, parseWindows } from "./slots.ts";
+import { sendSms } from "./sms.ts";
 import { addDays, isDate, isValidTimeZone, localParts, zonedToUtc } from "./time.ts";
 
 // Flags are worked out from booking history, so correcting a status also corrects the flag.
@@ -12,7 +16,7 @@ const FLAGS = `
 async function bookingsWhere(env: Env, where: string, ...params: unknown[]) {
   const [bookings, people] = await env.DB.batch<any>([
     env.DB.prepare(
-      `SELECT b.id, b.start_at, b.end_at, b.status, b.cancelled_by, b.late_cancel, b.contact_name,
+      `SELECT b.id, b.start_at, b.end_at, b.status, b.cancelled_by, b.late_cancel, b.contact_name, b.fee_cents, b.tip_cents,
               c.id AS client_id, c.phone, c.email, c.notes, ${FLAGS}
        FROM bookings b JOIN clients c ON c.id = b.client_id WHERE ${where} ORDER BY b.start_at`,
     ).bind(...params),
@@ -21,12 +25,17 @@ async function bookingsWhere(env: Env, where: string, ...params: unknown[]) {
        JOIN bookings b ON b.id = p.booking_id WHERE ${where} ORDER BY p.id`,
     ).bind(...params),
   ]);
-  return bookings.results.map((b) => ({
-    ...b,
-    people: people.results
-      .filter((p) => p.booking_id === b.id)
-      .map((p) => ({ name: p.name, duration: p.duration_min, services: JSON.parse(p.services).map((s: { name: string }) => s.name) })),
-  }));
+  return bookings.results.map((b) => {
+    const mine = people.results.filter((p) => p.booking_id === b.id)
+      .map((p) => ({ name: p.name, duration: p.duration_min, services: JSON.parse(p.services) as { name: string; price_cents: number | null }[] }));
+    const prices = mine.flatMap((p) => p.services.map((s) => s.price_cents));
+    return {
+      ...b,
+      // Price as it was when booked; null if any service had no price.
+      quoted_cents: prices.some((c) => c === null) ? null : prices.reduce<number>((n, c) => n + c!, 0),
+      people: mine.map((p) => ({ ...p, services: p.services.map((s) => s.name) })),
+    };
+  });
 }
 
 async function listBookings(env: Env, url: URL) {
@@ -68,6 +77,68 @@ async function setStatus(env: Env, id: number, req: Request) {
     if (String(e).includes("UNIQUE constraint")) throw new HttpError(409, "That time has since been booked by someone else");
     throw e;
   }
+  return json({ ok: true });
+}
+
+async function savePayment(env: Env, id: number, req: Request) {
+  const body = await readJson(req);
+  const cents = (v: unknown) => {
+    if (v === null || v === undefined) return null;
+    if (typeof v !== "number" || !Number.isInteger(v) || v < 0 || v > 1_000_000) throw new HttpError(400, "Enter an amount from $0 to $10,000");
+    return v;
+  };
+  const res = await env.DB.prepare("UPDATE bookings SET fee_cents = ?, tip_cents = ? WHERE id = ?")
+    .bind(cents(body.feeCents), cents(body.tipCents), id).run();
+  if (!res.meta.changes) throw new HttpError(404, "Booking not found");
+  return json({ ok: true });
+}
+
+function contact(body: Record<string, unknown>) {
+  const name = str(body.name, 60, "Name", true);
+  const phone = normalizePhone(body.phone);
+  if (!phone) throw new HttpError(400, "Enter a 10-digit Canadian or US number");
+  const email = str(body.email, 120, "Email");
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError(400, "That email doesn't look right");
+  return { name, phone, email };
+}
+
+async function addClient(env: Env, req: Request) {
+  const body = await readJson(req);
+  const c = contact(body);
+  const row = await env.DB.prepare(
+    "INSERT INTO clients (phone, name, email, notes, created_at) VALUES (?, ?, NULLIF(?, ''), ?, ?) ON CONFLICT(phone) DO NOTHING RETURNING id",
+  ).bind(c.phone, c.name, c.email, str(body.notes, 4000, "Notes"), now()).first<{ id: number }>();
+  if (!row) throw new HttpError(409, "A client with that number already exists");
+  return json({ id: row.id });
+}
+
+/** Simon's own bookings: no code, and any time he likes as long as it doesn't overlap another. */
+async function addBooking(env: Env, req: Request, ctx: ExecutionContext) {
+  const body = await readJson(req);
+  const c = contact(body);
+  const s = await getSettings(env);
+  const minutes = Number(body.startMin);
+  if (!isDate(body.date) || !Number.isInteger(minutes) || minutes < 0 || minutes >= 1440 || minutes % 5) {
+    throw new HttpError(400, "Pick a date, and a time in 5-minute steps");
+  }
+  const startAt = zonedToUtc(body.date, minutes, s.timezone);
+  if (startAt === null) throw new HttpError(400, "That time is skipped by the clock change");
+  const people = await parsePeople(env, body.people);
+  if (!(await createBooking(env, { ...c, startAt, people }))) throw new HttpError(409, "That overlaps another appointment");
+  if (body.sendText === true && startAt > now()) {
+    ctx.waitUntil(sendSms(env, c.phone, bookingText("confirmation", s, startAt, people), "confirmation"));
+  }
+  return json({ ok: true });
+}
+
+async function sendConfirmation(env: Env, id: number) {
+  const s = await getSettings(env);
+  const [b] = await bookingsWhere(env, "b.id = ?", id);
+  if (!b || b.status !== "booked" || b.start_at <= now()) throw new HttpError(400, "Only upcoming appointments can be confirmed by text");
+  const people = await env.DB.prepare("SELECT name, services FROM booking_people WHERE booking_id = ? ORDER BY id")
+    .bind(id).all<{ name: string; services: string }>();
+  const text = bookingText("confirmation", s, b.start_at, people.results.map((p) => ({ name: p.name, services: JSON.parse(p.services) })));
+  if (!(await sendSms(env, b.phone, text, "confirmation"))) throw new HttpError(502, "The text couldn't be sent. Check the Texts tab.");
   return json({ ok: true });
 }
 
@@ -172,7 +243,7 @@ async function saveSettings(env: Env, req: Request) {
   text("city", 60);
   text("full_address", 200);
   text("contact_text", 160);
-  for (const key of ["address_in_confirmation", "address_in_reminders"]) {
+  for (const key of ["address_in_confirmation", "address_in_reminders", "show_prices"]) {
     if (key in body) updates.push([key, body[key] === true || body[key] === "1" ? "1" : "0"]);
   }
   if ("timezone" in body) {
@@ -192,13 +263,17 @@ async function saveSettings(env: Env, req: Request) {
   return json({ ok: true });
 }
 
-export async function adminRoute(env: Env, req: Request, url: URL): Promise<Response> {
+export async function adminRoute(env: Env, req: Request, url: URL, ctx: ExecutionContext): Promise<Response> {
   const route = `${req.method} ${url.pathname.slice("/api/admin".length)}`;
   const id = (re: RegExp) => { const m = route.match(re); return m ? Number(m[1]) : null; };
   let n: number | null;
 
   if (route === "GET /bookings") return listBookings(env, url);
   if ((n = id(/^POST \/bookings\/(\d+)\/status$/)) !== null) return setStatus(env, n, req);
+  if ((n = id(/^POST \/bookings\/(\d+)\/payment$/)) !== null) return savePayment(env, n, req);
+  if ((n = id(/^POST \/bookings\/(\d+)\/confirmation$/)) !== null) return sendConfirmation(env, n);
+  if (route === "POST /bookings") return addBooking(env, req, ctx);
+  if (route === "POST /clients") return addClient(env, req);
   if (route === "GET /clients") return listClients(env, url);
   if ((n = id(/^GET \/clients\/(\d+)$/)) !== null) return clientDetail(env, n);
   if ((n = id(/^PUT \/clients\/(\d+)\/notes$/)) !== null) return saveNotes(env, n, req);

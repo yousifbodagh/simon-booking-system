@@ -15,6 +15,8 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
   if (req.method !== "GET" && origin && new URL(origin).host !== url.host) throw new HttpError(403, "Forbidden");
 
   const key = `${req.method} ${url.pathname}`;
+  // Changes with every deployment; the installed admin app uses it to refresh itself.
+  if (key === "GET /api/version") return json({ version: env.CF_VERSION_METADATA?.id ?? "dev" });
   if (key === "GET /api/info") return publicInfo(env);
   if (key === "GET /api/availability") return availability(env, url);
   if (key === "POST /api/bookings") return requestCode(env, req);
@@ -23,7 +25,7 @@ async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Res
   if (key === "POST /api/admin/logout") return logout();
   if (url.pathname.startsWith("/api/admin/")) {
     await requireAdmin(env, req);
-    return adminRoute(env, req, url);
+    return adminRoute(env, req, url, ctx);
   }
   throw new HttpError(404, "Not found");
 }

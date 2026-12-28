@@ -30,9 +30,9 @@ test("rejects bad opening hours", () => {
 });
 
 test("normalises only Canadian/US numbers", () => {
-  assert.equal(normalizePhone("(416) 555-0123"), "+14165550123");
-  assert.equal(normalizePhone("+1 416 555 0123"), "+14165550123");
-  for (const bad of ["555-0123", "+44 20 7946 0958", "1234567890", "416555012a"]) assert.equal(normalizePhone(bad), null);
+  assert.equal(normalizePhone("(905) 555-0123"), "+19055550123");
+  assert.equal(normalizePhone("+1 905 555 0123"), "+19055550123");
+  for (const bad of ["555-0123", "+44 20 7946 0958", "1234567890", "905555012a"]) assert.equal(normalizePhone(bad), null);
 });
 
 test("adds the address only when switched on", () => {

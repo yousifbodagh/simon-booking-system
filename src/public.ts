@@ -36,7 +36,7 @@ export async function publicInfo(env: Env): Promise<Response> {
     policy: POLICY,
     maxPeople: MAX_PEOPLE,
     maxMinutes: MAX_MINUTES,
-    services: services.results,
+    services: s.show_prices === "1" ? services.results : services.results.map((x) => ({ ...(x as object), price_cents: null })),
     notices: notices.results.map((n) => (n as { message: string }).message),
   });
 }
@@ -81,7 +81,7 @@ async function isOpen(env: Env, s: Record<string, string>, startAt: number, dura
   return day.slots.includes(startAt);
 }
 
-async function parsePeople(env: Env, input: unknown): Promise<BookedPerson[]> {
+export async function parsePeople(env: Env, input: unknown): Promise<BookedPerson[]> {
   if (!Array.isArray(input) || input.length < 1 || input.length > MAX_PEOPLE) {
     throw new HttpError(400, `Book between 1 and ${MAX_PEOPLE} people`);
   }
@@ -101,7 +101,42 @@ async function parsePeople(env: Env, input: unknown): Promise<BookedPerson[]> {
   });
 }
 
-const totalMinutes = (people: BookedPerson[]) => people.reduce((n, p) => n + p.duration, 0);
+export const totalMinutes = (people: BookedPerson[]) => people.reduce((n, p) => n + p.duration, 0);
+
+/** Saves a booking. Returns false, saving nothing, if any of the time is already booked. */
+export async function createBooking(
+  env: Env,
+  b: { phone: string; name: string; email: string; startAt: number; people: BookedPerson[] },
+  extra: D1PreparedStatement[] = [],
+): Promise<boolean> {
+  const t = now();
+  const ref = randomId();
+  const duration = totalMinutes(b.people);
+  const bookingId = "(SELECT id FROM bookings WHERE ref = ?)";
+  try {
+    // A batch is one transaction: if any 5-minute block is already taken, nothing is saved.
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO clients (phone, name, email, created_at) VALUES (?, ?, NULLIF(?, ''), ?)
+         ON CONFLICT(phone) DO UPDATE SET name = excluded.name, email = COALESCE(excluded.email, email)`,
+      ).bind(b.phone, b.name, b.email, t),
+      env.DB.prepare(
+        "INSERT INTO bookings (ref, client_id, contact_name, start_at, end_at, created_at) VALUES (?, (SELECT id FROM clients WHERE phone = ?), ?, ?, ?, ?)",
+      ).bind(ref, b.phone, b.name, b.startAt, b.startAt + duration * 60, t),
+      env.DB.prepare(`INSERT INTO booking_slots (slot_at, booking_id) SELECT value, ${bookingId} FROM json_each(?)`)
+        .bind(ref, JSON.stringify(blocksFor(b.startAt, duration))),
+      ...b.people.map((person) =>
+        env.DB.prepare(`INSERT INTO booking_people (booking_id, name, services, duration_min) VALUES (${bookingId}, ?, ?, ?)`)
+          .bind(ref, person.name, JSON.stringify(person.services), person.duration),
+      ),
+      ...extra,
+    ]);
+    return true;
+  } catch (e) {
+    if (String(e).includes("UNIQUE constraint failed: booking_slots")) return false;
+    throw e;
+  }
+}
 
 /** Step 1: validate the request and text a verification code. Nothing is reserved yet. */
 export async function requestCode(env: Env, req: Request): Promise<Response> {
@@ -161,31 +196,9 @@ export async function verifyCode(env: Env, req: Request, ctx: ExecutionContext):
   const taken = new HttpError(409, "Sorry, that time was just taken. Please pick another.");
   if (!(await isOpen(env, s, p.startAt, duration))) throw taken;
 
-  const t = now();
-  const ref = randomId();
-  const bookingId = "(SELECT id FROM bookings WHERE ref = ?)";
-  try {
-    // A batch is one transaction: if any 5-minute block is already taken, nothing is saved.
-    await env.DB.batch([
-      env.DB.prepare(
-        `INSERT INTO clients (phone, name, email, created_at) VALUES (?, ?, NULLIF(?, ''), ?)
-         ON CONFLICT(phone) DO UPDATE SET name = excluded.name, email = COALESCE(excluded.email, email)`,
-      ).bind(pending.phone, p.name, p.email, t),
-      env.DB.prepare(
-        "INSERT INTO bookings (ref, client_id, contact_name, start_at, end_at, created_at) VALUES (?, (SELECT id FROM clients WHERE phone = ?), ?, ?, ?, ?)",
-      ).bind(ref, pending.phone, p.name, p.startAt, p.startAt + duration * 60, t),
-      env.DB.prepare(`INSERT INTO booking_slots (slot_at, booking_id) SELECT value, ${bookingId} FROM json_each(?)`)
-        .bind(ref, JSON.stringify(blocksFor(p.startAt, duration))),
-      ...p.people.map((person) =>
-        env.DB.prepare(`INSERT INTO booking_people (booking_id, name, services, duration_min) VALUES (${bookingId}, ?, ?, ?)`)
-          .bind(ref, person.name, JSON.stringify(person.services), person.duration),
-      ),
-      env.DB.prepare("DELETE FROM pending_bookings WHERE id = ?").bind(id),
-    ]);
-  } catch (e) {
-    if (String(e).includes("UNIQUE constraint failed: booking_slots")) throw taken;
-    throw e;
-  }
+  const booking = { phone: pending.phone, name: p.name, email: p.email, startAt: p.startAt, people: p.people };
+  const done = env.DB.prepare("DELETE FROM pending_bookings WHERE id = ?").bind(id);
+  if (!(await createBooking(env, booking, [done]))) throw taken;
 
   ctx.waitUntil(sendSms(env, pending.phone, bookingText("confirmation", s, p.startAt, p.people), "confirmation"));
   return json({ startAt: p.startAt, people: p.people.map((x) => ({ name: x.name, services: x.services.map((v) => v.name) })) });

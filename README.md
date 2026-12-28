@@ -11,8 +11,8 @@ Online booking for an at-home barber. One Cloudflare Worker, a D1 database, Twil
 give name and mobile (email optional), accept the 24-hour cancellation policy, and confirm with a
 texted 6-digit code. They get a confirmation text and reminders 24 hours and 1 hour before.
 
-**Simon:** weekly hours (with breaks), special days, services and prices, notices, appointments
-(completed / no show / cancelled), client notes, automatic no-show and cancellation flags, and the
+**Simon:** add clients and book appointments himself (any time that doesn't overlap, with or without a confirmation text), weekly hours (with breaks), special days, services and prices, notices, appointments
+(completed / no show / cancelled), the service fee and tip for each visit with totals, client notes, automatic no-show and cancellation flags, and the
 public intersection and city. The full address is private and only goes into texts if he ticks the box.
 
 ## Run it on your computer
@@ -38,15 +38,15 @@ npx wrangler secret put ADMIN_PASSWORD    # Simon's password, long and unique
 npx wrangler secret put SESSION_SECRET    # e.g. output of: openssl rand -hex 32
 npx wrangler secret put TWILIO_ACCOUNT_SID
 npx wrangler secret put TWILIO_AUTH_TOKEN
-npx wrangler secret put TWILIO_FROM       # your Twilio number, like +14165551234
+npx wrangler secret put TWILIO_FROM       # your Twilio number, like +19055551234
 npm run deploy
 ```
 
 Do **not** set `SMS_MODE` in production. To use a Twilio Messaging Service instead of a single number,
 set `TWILIO_MESSAGING_SERVICE_SID` rather than `TWILIO_FROM`.
 
-Then open `/admin` → **Settings** and enter the intersection, city, address, and how to cancel.
-Check **Services** and **Availability**: the starting values are examples.
+The location starts as Main & Bronte, Milton. Open `/admin` → **Settings** to add the address and how to cancel.
+Check **Services** (add prices there) and **Availability**: the starting values are examples.
 
 ### Before going live with Twilio
 
@@ -54,6 +54,17 @@ Check **Services** and **Availability**: the starting values are examples.
   local numbers). Unregistered texts may be blocked. Approval can take days, so start early.
 - A trial Twilio account only texts numbers you have verified with Twilio.
 - In Twilio, limit SMS geographic permissions to Canada/US and set a spending alert.
+
+## Install Simon's admin as an app
+
+The admin has its own link, `https://<your-address>/admin`, and installs as a separate app:
+
+- **iPhone/iPad:** open the link in Safari → Share → **Add to Home Screen**.
+- **Android/Chrome:** open the link → menu → **Install app**.
+
+It updates itself after each deployment: it checks when reopened and every minute while open.
+If something is half-typed, it shows an **Update available** button instead of reloading.
+It needs a connection and stores no client data on the phone.
 
 ## Good to know
 

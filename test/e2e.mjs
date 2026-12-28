@@ -25,13 +25,13 @@ const ok = async (...args) => {
 assert.equal((await call("GET", "/api/admin/bookings")).status, 401);
 await ok("POST", "/api/admin/login", { password: PASSWORD });
 await ok("PUT", "/api/admin/settings", {
-  intersection: "Main & King", city: "Toronto", full_address: "99 Hidden Lane",
+  intersection: "Main & Bronte", city: "Milton", full_address: "99 Hidden Lane",
   address_in_confirmation: true, address_in_reminders: true,
 });
 await ok("POST", "/api/admin/notices", { message: "Closed New Year's Day" });
 
 const info = await ok("GET", "/api/info");
-assert.equal(info.intersection, "Main & King");
+assert.equal(info.intersection, "Main & Bronte");
 assert.ok(!JSON.stringify(info).includes("Hidden"), "address leaked to public API");
 
 const { days } = await ok("GET", "/api/availability?duration=45");
@@ -43,9 +43,9 @@ const people = [{ name: "Sam", serviceIds: [1] }, { name: "Alex", serviceIds: [2
 const lastCode = async () => (await ok("GET", "/api/admin/messages")).messages.find((m) => m.kind === "code").detail.match(/\d{6}/)[0];
 const request = (phone) => ok("POST", "/api/bookings", { name: "Sam", phone, startAt, people, acceptedPolicy: true });
 
-const first = await request("416-555-0100");
+const first = await request("905-555-0100");
 const firstCode = await lastCode();
-const second = await request("416-555-0101");
+const second = await request("905-555-0101");
 const secondCode = await lastCode();
 
 assert.equal((await call("POST", "/api/bookings/verify", { pendingId: first.pendingId, code: firstCode === "000000" ? "000001" : "000000" })).status, 400);
@@ -72,9 +72,39 @@ assert.deepEqual([booking.no_shows, booking.cancels], [0, 1]);
 const after = (await ok("GET", "/api/availability?duration=45")).days.find((d) => d.date === day.date);
 assert.ok(after.slots.includes(startAt), "cancelling frees the time");
 
+// Prices can be hidden, and fee + tip are stored per appointment.
+await ok("POST", "/api/admin/services", { id: 1, name: "Haircut", durationMin: 30, priceCents: 3000 });
+assert.equal((await ok("GET", "/api/info")).services[0].price_cents, 3000);
+await ok("PUT", "/api/admin/settings", { show_prices: false });
+assert.equal((await ok("GET", "/api/info")).services[0].price_cents, null);
+await ok("PUT", "/api/admin/settings", { show_prices: true });
+await ok("POST", `/api/admin/bookings/${booking.id}/payment`, { feeCents: 4500, tipCents: 1000 });
+[booking] = await bookings();
+assert.deepEqual([booking.fee_cents, booking.tip_cents], [4500, 1000]);
+assert.equal((await call("POST", `/api/admin/bookings/${booking.id}/payment`, { feeCents: -1 })).status, 400);
+
 // Special day closes the date.
 await ok("PUT", "/api/admin/special-days", { date: day.date, windows: [], label: "Off" });
 assert.ok(!(await ok("GET", "/api/availability?duration=45")).days.some((d) => d.date === day.date));
 await ok("DELETE", `/api/admin/special-days/${day.date}`);
+
+// Simon adds a client and books them himself, outside opening hours.
+const client = { name: "Pat", phone: "905-555-0177" };
+await ok("POST", "/api/admin/clients", { ...client, notes: "Prefers mornings" });
+assert.equal((await call("POST", "/api/admin/clients", client)).status, 409);
+const own = { ...client, date: day.date, startMin: 20 * 60, people: [{ name: "Pat", serviceIds: [1] }], sendText: true };
+await ok("POST", "/api/admin/bookings", own);
+assert.equal((await call("POST", "/api/admin/bookings", own)).status, 409, "overlap");
+assert.ok((await bookings()).some((b) => b.contact_name === "Pat" && b.notes === "Prefers mornings"));
+assert.equal((await call("POST", "/api/admin/bookings", { ...own, startMin: 601 })).status, 400);
+
+// A confirmation can be sent again on demand, or left off.
+const confirmations = async () => (await ok("GET", "/api/admin/messages")).messages.filter((m) => m.kind === "confirmation").length;
+const before = await confirmations();
+await ok("POST", "/api/admin/bookings", { ...own, startMin: 21 * 60, sendText: false });
+assert.equal(await confirmations(), before, "no text when switched off");
+const pat = (await bookings()).find((b) => b.contact_name === "Pat");
+await ok("POST", `/api/admin/bookings/${pat.id}/confirmation`);
+assert.equal(await confirmations(), before + 1);
 
 console.log("End-to-end checks passed");

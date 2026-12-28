@@ -52,6 +52,9 @@ CREATE TABLE bookings (
   cancelled_by TEXT CHECK (cancelled_by IN ('client','barber')),
   late_cancel INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL,
+  -- What Simon actually charged and was tipped, entered after the visit.
+  fee_cents INTEGER,
+  tip_cents INTEGER,
   reminder_24_at INTEGER,
   reminder_24_tries INTEGER NOT NULL DEFAULT 0,
   reminder_1_at INTEGER,
@@ -100,8 +103,9 @@ CREATE INDEX rate_events_key ON rate_events(key, created_at);
 -- Starting values. All editable in the admin screen.
 INSERT INTO settings (key, value) VALUES
   ('business_name', 'Simon''s Snips'),
-  ('intersection', ''),
-  ('city', ''),
+  ('intersection', 'Main & Bronte'),
+  ('city', 'Milton'),
+  ('show_prices', '1'),
   ('full_address', ''),
   ('address_in_confirmation', '0'),
   ('address_in_reminders', '0'),

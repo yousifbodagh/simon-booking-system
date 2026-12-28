@@ -1,8 +1,14 @@
-import { api, calendarDate, day, h, phone, render, time } from "/common.js";
+import { api, calendarDate, day, h, money, phone, render, time } from "/common.js";
 
 const view = document.getElementById("view");
 const tabs = document.getElementById("tabs");
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+// Standard zone ids, shown by plain names.
+const TIMEZONES = [
+  ["America/Halifax", "Atlantic"], ["America/Toronto", "Eastern (Ontario)"], ["America/Winnipeg", "Central"],
+  ["America/Edmonton", "Mountain"], ["America/Vancouver", "Pacific"],
+];
 
 const todayIn = (tz) => new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(new Date());
 const shift = (date, n) => new Date(Date.parse(`${date}T12:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
@@ -39,6 +45,29 @@ const flags = (c) => [
   c.cancels > 0 && h("span", { class: "badge flag" }, `⚑ ${c.cancels} cancelled`),
 ];
 
+function paymentRow(b, reload) {
+  const amount = (cents) => h("input", { type: "number", min: 0, step: "0.01", inputMode: "decimal", value: cents == null ? "" : cents / 100 });
+  // Suggest the booked price until an amount has been saved.
+  const fee = amount(b.fee_cents ?? (b.tip_cents == null && b.status !== "no_show" ? b.quoted_cents : null));
+  const tip = amount(b.tip_cents);
+  const cents = (input) => (input.value === "" ? null : Math.round(Number(input.value) * 100));
+  return h("div", { class: "row payment" },
+    h("label", {}, "Service fee $", fee),
+    h("label", {}, "Tip $", tip),
+    button(b.fee_cents == null && b.tip_cents == null ? "Save payment" : "Update payment", () => run(async () => {
+      await send("POST", `/bookings/${b.id}/payment`, { feeCents: cents(fee), tipCents: cents(tip) });
+      await reload();
+    }, "Payment saved.")));
+}
+
+function earnings(bookings) {
+  const fees = bookings.reduce((n, b) => n + (b.fee_cents ?? 0), 0);
+  const tips = bookings.reduce((n, b) => n + (b.tip_cents ?? 0), 0);
+  return h("div", { class: "item totals" },
+    [["Service fees", fees], ["Tips", tips], ["Total", fees + tips]].map(([label, v]) =>
+      h("div", {}, h("span", { class: "muted" }, label), h("strong", {}, money(v)))));
+}
+
 function bookingCard(b, tz, reload, { showDate = false, showClient = true } = {}) {
   const set = (status, cancelledBy, question) => () => {
     if (question && !confirm(question)) return;
@@ -59,14 +88,96 @@ function bookingCard(b, tz, reload, { showDate = false, showClient = true } = {}
       h("a", { href: `tel:${b.phone}` }, phone(b.phone)), b.email ? ` · ${b.email}` : "", flags(b)),
     b.people.map((p) => h("p", {}, `${p.name} — ${p.services.join(" + ")} (${p.duration} min)`)),
     showClient && b.notes && h("p", { class: "note" }, b.notes),
-    h("div", { class: "row" },
+    (b.status !== "cancelled" || b.fee_cents != null || b.tip_cents != null) && paymentRow(b, reload),
+    h("div", { class: "row status" },
       b.status === "booked" ? [
         button("Completed", set("completed")),
         button("No show", set("no_show", null, `Mark ${b.contact_name} as a no-show?`)),
         button("Client cancelled", set("cancelled", "client", `Cancel for ${b.contact_name}? This flags them.`)),
         button("I cancelled", set("cancelled", "barber", `Cancel this appointment? ${b.contact_name} is NOT texted automatically.`)),
+        b.start_at * 1000 > Date.now() && button("Text confirmation", () => {
+          if (confirm(`Text a confirmation to ${b.contact_name}?`)) run(() => send("POST", `/bookings/${b.id}/confirmation`), "Confirmation sent.");
+        }),
       ] : button("Undo — back to booked", set("booked"))),
   );
+}
+
+/** Simon adds an appointment himself: phone or walk-in clients. */
+async function newAppointmentScreen(client) {
+  const { services, settings } = await get("/setup");
+  const bookable = services.filter((s) => s.active);
+  const name = h("input", { maxLength: 60, value: client?.name ?? "" });
+  const number = h("input", { type: "tel", value: client ? phone(client.phone) : "", placeholder: "(905) 555-0123" });
+  const matches = h("div", { class: "matches" });
+  name.oninput = () => run(async () => {
+    const q = name.value.trim();
+    const { clients } = q.length > 1 ? await get(`/clients?q=${encodeURIComponent(q)}`) : { clients: [] };
+    render(matches, clients.slice(0, 4).map((c) => button(`${c.name} · ${phone(c.phone)}`, () => {
+      name.value = c.name;
+      number.value = phone(c.phone);
+      render(matches);
+    })));
+  });
+  const date = h("input", { type: "date", value: scheduleFrom ?? todayIn(settings.timezone) });
+  const at = h("input", { type: "time", step: 300 });
+  const sendText = h("input", { type: "checkbox", checked: true });
+  const list = h("div");
+  const people = [];
+  const addPerson = () => {
+    const who = h("input", { maxLength: 60, placeholder: people.length ? "Their name" : "Same as client" });
+    const boxes = bookable.map((s) => [s.id, h("input", { type: "checkbox" })]);
+    const el = h("fieldset", { class: "person" },
+      h("legend", {}, `Person ${people.length + 1}`),
+      h("label", {}, "Name", who),
+      h("div", { class: "services" }, bookable.map((s, i) => h("label", { class: "service" }, boxes[i][1],
+        h("span", {}, h("strong", {}, s.name), h("small", {}, `${s.duration_min} min${s.price_cents == null ? "" : ` · ${money(s.price_cents)}`}`))))));
+    people.push({ who, boxes });
+    list.append(el);
+  };
+  addPerson();
+
+  render(view,
+    button("‹ Back", () => open("Appointments")),
+    h("div", { class: "item" },
+      h("h2", {}, "New appointment"),
+      h("label", {}, "Client name", name), matches,
+      h("label", {}, "Mobile number", number),
+      h("div", { class: "row" }, h("label", {}, "Date", date), h("label", {}, "Time", at)),
+      h("p", { class: "muted" }, "You can book outside your set hours. Overlapping appointments are blocked."),
+      list,
+      button("+ Add another person", addPerson),
+      h("label", { class: "check" }, sendText, "Text them a confirmation"),
+      h("div", { class: "actions" }, button("Book appointment", () => run(async () => {
+        await send("POST", "/bookings", {
+          name: name.value, phone: number.value, date: date.value, startMin: toMinutes(at.value), sendText: sendText.checked,
+          people: people.map((p) => ({
+            name: p.who.value.trim() || name.value,
+            serviceIds: p.boxes.filter(([, box]) => box.checked).map(([id]) => id),
+          })),
+        });
+        scheduleFrom = date.value;
+        for (const tab of tabs.children) tab.classList.toggle("selected", tab.textContent === "Appointments");
+        await scheduleScreen();
+      }, "Appointment booked."), "primary"))));
+}
+
+function newClientScreen() {
+  const name = h("input", { maxLength: 60 });
+  const number = h("input", { type: "tel", placeholder: "(905) 555-0123" });
+  const email = h("input", { type: "email", maxLength: 120 });
+  const notes = h("textarea", { rows: 4, maxLength: 4000 });
+  render(view,
+    button("‹ All clients", () => run(() => clientsScreen())),
+    h("div", { class: "item" },
+      h("h2", {}, "New client"),
+      h("label", {}, "Name", name),
+      h("label", {}, "Mobile number", number),
+      h("label", {}, "Email (optional)", email),
+      h("label", {}, "Private notes (optional)", notes),
+      h("div", { class: "actions" }, button("Add client", () => run(async () => {
+        const { id } = await send("POST", "/clients", { name: name.value, phone: number.value, email: email.value, notes: notes.value });
+        await clientScreen(id);
+      }, "Client added."), "primary"))));
 }
 
 let shopTz = "America/Toronto";
@@ -79,7 +190,8 @@ async function scheduleScreen() {
   shopTz = data.timezone;
   const move = (n) => { scheduleFrom = shift(scheduleFrom, n); run(scheduleScreen); };
   render(view, 
-    h("div", { class: "row" },
+    button("+ New appointment", () => run(() => newAppointmentScreen()), "primary add"),
+    h("div", { class: "row toolbar" },
       button("‹ Earlier", () => move(-scheduleDays)),
       h("label", {}, "From", h("input", { type: "date", value: scheduleFrom, onchange: (e) => { if (e.target.value) { scheduleFrom = e.target.value; run(scheduleScreen); } } })),
       h("label", {}, "Show", h("select", { onchange: (e) => { scheduleDays = Number(e.target.value); run(scheduleScreen); } },
@@ -87,6 +199,7 @@ async function scheduleScreen() {
       button("Today", () => { scheduleFrom = todayIn(shopTz); run(scheduleScreen); }),
       button("Later ›", () => move(scheduleDays))),
     h("h2", {}, scheduleDays === 1 ? calendarDate(scheduleFrom, { weekday: "long", month: "long", day: "numeric" }) : `${calendarDate(scheduleFrom)} – ${calendarDate(shift(scheduleFrom, scheduleDays - 1))}`),
+    earnings(data.bookings),
     data.bookings.length
       ? h("div", {}, data.bookings.map((b) => bookingCard(b, shopTz, scheduleScreen, { showDate: scheduleDays > 1 })))
       : h("p", { class: "muted" }, "No appointments."),
@@ -157,7 +270,7 @@ async function clientsScreen(query = "") {
       c.notes && h("p", { class: "note" }, c.notes))) : [h("p", { class: "muted" }, "No clients found.")]));
   };
   search.oninput = () => run(load);
-  render(view, h("label", {}, "Find a client", search), results);
+  render(view, button("+ Add client", newClientScreen, "primary add"), h("label", {}, "Find a client", search), results);
   await load();
 }
 
@@ -169,9 +282,11 @@ async function clientScreen(id) {
       button("‹ All clients", () => run(() => clientsScreen())),
       h("h2", {}, client.name, flags(client)),
       h("p", {}, h("a", { href: `tel:${client.phone}` }, phone(client.phone)), client.email ? ` · ${client.email}` : ""),
+      button("+ Book appointment", () => run(() => newAppointmentScreen(client)), "primary add"),
       h("label", {}, "Private notes", notes),
       button("Save notes", () => run(() => send("PUT", `/clients/${id}/notes`, { notes: notes.value }), "Notes saved."), "primary"),
       h("h3", {}, "History"),
+      earnings(bookings),
       ...[...bookings].reverse().map((b) => bookingCard(b, timezone, () => clientScreen(id), { showDate: true, showClient: false })),
     );
   });
@@ -229,9 +344,10 @@ async function settingsScreen() {
     h("div", { class: "item" },
       h("h2", {}, "Shown on the booking page"),
       field("business_name", "Business name", { maxLength: 60 }),
-      field("intersection", "Main intersection", { maxLength: 100, placeholder: "e.g. Main St & King St" }),
+      field("intersection", "Main intersection", { maxLength: 100, placeholder: "e.g. Main & Bronte" }),
       field("city", "City", { maxLength: 60 }),
-      field("contact_text", "How to cancel or change (also in the confirmation text)", { maxLength: 160, placeholder: "e.g. Text Simon at 416-555-0123" })),
+      check("show_prices", "Show service prices on the booking page"),
+      field("contact_text", "How to cancel or change (also in the confirmation text)", { maxLength: 160, placeholder: "e.g. Text Simon at 905-555-0123" })),
     h("div", { class: "item" },
       h("h2", {}, "Private address"),
       h("p", { class: "muted" }, "Never shown on the website. Sent by text only where you switch it on below."),
@@ -242,7 +358,8 @@ async function settingsScreen() {
       h("h2", {}, "Booking rules"),
       field("min_notice_min", "Minimum notice (minutes)", { type: "number", min: 0, step: 5 }),
       field("max_days_ahead", "How many days ahead people can book (max 60)", { type: "number", min: 1, max: 60 }),
-      field("timezone", "Time zone", { placeholder: "America/Toronto" })),
+      h("label", {}, "Time zone", (inputs.timezone = h("select", {},
+        TIMEZONES.map(([value, label]) => h("option", { value, selected: value === settings.timezone }, label)))))),
     h("div", { class: "actions" }, button("Save settings", () => run(async () => {
       const body = Object.fromEntries(Object.entries(inputs).map(([k, el]) => [k, el.type === "checkbox" ? el.checked : el.value]));
       await send("PUT", "/settings", body);
@@ -289,6 +406,29 @@ function loginScreen() {
       run(async () => {
         await send("POST", "/login", { password: password.value });
         start();
+
+// Keep an installed app current: reload when a new version has been deployed.
+navigator.serviceWorker?.register("/sw.js", { scope: "/admin" });
+const updateButton = document.getElementById("update");
+updateButton.onclick = () => location.reload();
+let loadedVersion = null;
+let unsaved = false; // don't reload over something being typed
+view.addEventListener("input", () => (unsaved = true));
+view.addEventListener("click", (e) => { if (e.target.closest("button")) unsaved = false; });
+tabs.addEventListener("click", () => (unsaved = false));
+
+async function checkVersion() {
+  try {
+    const { version } = await api("/api/version");
+    loadedVersion ??= version;
+    if (version === loadedVersion) return;
+    if (unsaved) updateButton.hidden = false;
+    else location.reload();
+  } catch { /* offline: try again later */ }
+}
+checkVersion();
+setInterval(checkVersion, 60_000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) checkVersion(); });
       });
     },
   }, h("label", {}, "Password", password), h("button", { type: "submit", class: "primary" }, "Sign in")));

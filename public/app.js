@@ -1,4 +1,4 @@
-import { api, calendarDate, day, h, render, time } from "/common.js";
+import { api, calendarDate, day, h, money, render, time } from "/common.js";
 
 const view = document.getElementById("view");
 const errorBox = document.getElementById("error");
@@ -30,14 +30,17 @@ function show(step, ...content) {
 const service = (id) => info.services.find((s) => s.id === id);
 const minutesFor = (p) => p.serviceIds.reduce((n, id) => n + service(id).duration_min, 0);
 const totalMinutes = () => state.people.reduce((n, p) => n + minutesFor(p), 0);
-const price = (cents) => (cents === null ? "" : ` · $${(cents / 100).toFixed(cents % 100 ? 2 : 0)}`);
+const price = (cents) => (cents === null ? "" : ` · ${money(cents)}`);
+// Null when any chosen service has no price (or prices are hidden), so we never show a partial total.
+const priceOf = (ids) => ids.reduce((n, id) => (n === null || service(id).price_cents === null ? null : n + service(id).price_cents), 0);
+const totalPrice = () => priceOf(state.people.flatMap((p) => p.serviceIds));
 
 // The first person is whoever is booking, unless they type another name.
 const personName = (p, i) => p.name.trim() || (i === 0 ? state.name.trim() : "");
 
 function servicesStep() {
   const total = h("p", { class: "total" });
-  const updateTotal = () => (total.textContent = totalMinutes() ? `Total time: ${totalMinutes()} minutes` : "");
+  const updateTotal = () => (total.textContent = totalMinutes() ? `Total: ${totalMinutes()} minutes${price(totalPrice())}` : "");
 
   const people = state.people.map((person, i) =>
     h("fieldset", { class: "person" },
@@ -62,7 +65,7 @@ function servicesStep() {
 
   updateTotal();
   show(0,
-    h("h2", {}, "Who's getting a cut?"),
+    h("h2", {}, "Select your services"),
     people,
     state.people.length < info.maxPeople &&
       h("button", { type: "button", class: "ghost wide", onclick: () => { state.people.push({ name: "", serviceIds: [] }); servicesStep(); } }, "+ Add another person"),
@@ -102,7 +105,7 @@ function timeStep() {
     hours.set(label, [...(hours.get(label) ?? []), start]);
   }
   show(1,
-    h("h2", {}, "Pick a time"),
+    h("h2", {}, "Select a time"),
     !current && h("p", {}, "There are no open times right now. Please check back soon."),
     h("div", { class: "dates" }, state.days.map((d) =>
       h("button", {
@@ -125,7 +128,13 @@ function summary() {
   return h("div", { class: "summary" },
     h("strong", {}, `${day(state.startAt, info.timezone)} at ${time(state.startAt, info.timezone)}`),
     h("ul", {}, state.people.map((p, i) =>
-      h("li", {}, `${personName(p, i)} — ${p.serviceIds.map((id) => service(id).name).join(" + ")}`))));
+      h("li", {}, `${personName(p, i)} — ${p.serviceIds.map((id) => service(id).name).join(" + ")}${price(priceOf(p.serviceIds))}`))),
+    totalLine());
+}
+
+function totalLine() {
+  const total = totalPrice();
+  return total === null ? null : h("p", { class: "price-total" }, h("span", {}, "Total, paid in person"), h("strong", {}, money(total)));
 }
 
 function detailsStep() {
@@ -136,7 +145,7 @@ function detailsStep() {
     summary(),
     h("form", { onsubmit: (e) => { e.preventDefault(); askPolicy(); } },
       field("name", "Name", { required: true, maxLength: 60, autocomplete: "name" }),
-      field("phone", "Mobile number", { required: true, type: "tel", autocomplete: "tel", placeholder: "(416) 555-0123" }),
+      field("phone", "Mobile number", { required: true, type: "tel", autocomplete: "tel", placeholder: "(905) 555-0123" }),
       field("email", "Email (optional)", { type: "email", maxLength: 120, autocomplete: "email" }),
       h("p", { class: "muted" }, "We'll text a code to confirm it's you, then send your confirmation and reminders to this number."),
       h("div", { class: "actions" },
@@ -215,10 +224,11 @@ function codeStep() {
 function doneStep(booked) {
   show(4,
     h("div", { class: "success", "aria-hidden": "true" }, "✓"),
-    h("h2", {}, "You're booked!"),
+    h("h2", {}, "Booking confirmed"),
     h("div", { class: "summary" },
       h("strong", {}, `${day(booked.startAt, info.timezone)} at ${time(booked.startAt, info.timezone)}`),
-      h("ul", {}, booked.people.map((p) => h("li", {}, `${p.name} — ${p.services.join(" + ")}`)))),
+      h("ul", {}, booked.people.map((p) => h("li", {}, `${p.name} — ${p.services.join(" + ")}`))),
+      totalLine()),
     h("p", {}, "A confirmation text is on its way. We'll remind you 24 hours and 1 hour before."),
     h("p", { class: "muted" }, `${info.policy} ${info.contactText}`),
     h("button", { type: "button", class: "ghost", onclick: () => location.reload() }, "Make another booking"),

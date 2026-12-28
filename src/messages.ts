@@ -12,7 +12,7 @@ export function bookingText(
 ): string {
   const when = describeTime(startAt, settings.timezone);
   const who = people.map((p) => `${p.name}: ${p.services.map((s) => s.name).join(" + ")}`).join("; ");
-  const intro = kind === "confirmation" ? "You're booked for" : kind === "reminder_24h" ? "Reminder: your appointment is" : "See you soon! Your appointment is";
+  const intro = kind === "confirmation" ? "You're booked for" : kind === "reminder_24h" ? "Reminder: your appointment is" : "Reminder: your appointment is today,";
   const lines = [`${settings.business_name}: ${intro} ${when}.`, who];
   const withAddress = kind === "confirmation" ? settings.address_in_confirmation : settings.address_in_reminders;
   if (withAddress === "1" && settings.full_address) lines.push(`Address: ${settings.full_address}`);

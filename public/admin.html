@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Simon's Snips — Admin</title>
+  <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/admin.css">
+</head>
+<body>
+  <div class="pole" aria-hidden="true"></div>
+  <header class="bar">
+    <h1>Shop admin</h1>
+    <button id="logout" type="button" class="ghost" hidden>Sign out</button>
+  </header>
+  <main class="wrap">
+    <nav id="tabs" hidden></nav>
+    <p id="error" class="error" role="alert" hidden></p>
+    <p id="saved" class="saved" role="status" hidden></p>
+    <section id="view"></section>
+  </main>
+  <script type="module" src="/admin.js"></script>
+</body>
+</html>

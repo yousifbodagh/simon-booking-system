@@ -1,0 +1,80 @@
+// End-to-end check against a running `npm run dev` with SMS_MODE=log and a fresh local database.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const BASE = process.env.BASE_URL ?? "http://localhost:8787";
+const PASSWORD = readFileSync(".dev.vars", "utf8").match(/^ADMIN_PASSWORD=(.+)$/m)[1].trim();
+let cookie = "";
+
+async function call(method, path, body) {
+  const res = await fetch(BASE + path, {
+    method,
+    headers: { ...(body && { "content-type": "application/json" }), ...(cookie && { cookie }) },
+    body: body && JSON.stringify(body),
+  });
+  const setCookie = res.headers.get("set-cookie");
+  if (setCookie) cookie = setCookie.split(";")[0];
+  return { status: res.status, data: await res.json().catch(() => null) };
+}
+const ok = async (...args) => {
+  const r = await call(...args);
+  assert.equal(r.status, 200, `${args[0]} ${args[1]} -> ${r.status} ${JSON.stringify(r.data)}`);
+  return r.data;
+};
+
+assert.equal((await call("GET", "/api/admin/bookings")).status, 401);
+await ok("POST", "/api/admin/login", { password: PASSWORD });
+await ok("PUT", "/api/admin/settings", {
+  intersection: "Main & King", city: "Toronto", full_address: "99 Hidden Lane",
+  address_in_confirmation: true, address_in_reminders: true,
+});
+await ok("POST", "/api/admin/notices", { message: "Closed New Year's Day" });
+
+const info = await ok("GET", "/api/info");
+assert.equal(info.intersection, "Main & King");
+assert.ok(!JSON.stringify(info).includes("Hidden"), "address leaked to public API");
+
+const { days } = await ok("GET", "/api/availability?duration=45");
+const day = days.at(-3);
+const startAt = day.slots[0];
+assert.equal(day.slots[1] - startAt, 300, "5-minute intervals");
+
+const people = [{ name: "Sam", serviceIds: [1] }, { name: "Alex", serviceIds: [2] }];
+const lastCode = async () => (await ok("GET", "/api/admin/messages")).messages.find((m) => m.kind === "code").detail.match(/\d{6}/)[0];
+const request = (phone) => ok("POST", "/api/bookings", { name: "Sam", phone, startAt, people, acceptedPolicy: true });
+
+const first = await request("416-555-0100");
+const firstCode = await lastCode();
+const second = await request("416-555-0101");
+const secondCode = await lastCode();
+
+assert.equal((await call("POST", "/api/bookings/verify", { pendingId: first.pendingId, code: firstCode === "000000" ? "000001" : "000000" })).status, 400);
+await ok("POST", "/api/bookings/verify", { pendingId: first.pendingId, code: firstCode });
+assert.equal((await call("POST", "/api/bookings/verify", { pendingId: second.pendingId, code: secondCode })).status, 409, "double booking");
+
+const confirmation = (await ok("GET", "/api/admin/messages")).messages.find((m) => m.kind === "confirmation");
+assert.match(confirmation.detail, /99 Hidden Lane/);
+
+const bookings = async () => (await ok("GET", `/api/admin/bookings?from=${day.date}`)).bookings;
+let [booking] = await bookings();
+assert.equal(booking.people.length, 2);
+assert.equal(booking.end_at - booking.start_at, 45 * 60);
+
+await ok("PUT", `/api/admin/clients/${booking.client_id}/notes`, { notes: "Likes a low fade" });
+await ok("POST", `/api/admin/bookings/${booking.id}/status`, { status: "no_show" });
+[booking] = await bookings();
+assert.equal(booking.no_shows, 1);
+assert.equal(booking.notes, "Likes a low fade");
+
+await ok("POST", `/api/admin/bookings/${booking.id}/status`, { status: "cancelled", cancelledBy: "client" });
+[booking] = await bookings();
+assert.deepEqual([booking.no_shows, booking.cancels], [0, 1]);
+const after = (await ok("GET", "/api/availability?duration=45")).days.find((d) => d.date === day.date);
+assert.ok(after.slots.includes(startAt), "cancelling frees the time");
+
+// Special day closes the date.
+await ok("PUT", "/api/admin/special-days", { date: day.date, windows: [], label: "Off" });
+assert.ok(!(await ok("GET", "/api/availability?duration=45")).days.some((d) => d.date === day.date));
+await ok("DELETE", `/api/admin/special-days/${day.date}`);
+
+console.log("End-to-end checks passed");

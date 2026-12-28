@@ -1,0 +1,9 @@
+# Copy to .dev.vars for local development. Never commit .dev.vars.
+ADMIN_PASSWORD=change-me-to-something-long
+SESSION_SECRET=any-long-random-string-at-least-32-characters
+# "log" = don't send real texts; they appear in the admin Messages tab instead.
+SMS_MODE=log
+# For real texts, remove SMS_MODE and set:
+# TWILIO_ACCOUNT_SID=ACxxxxxxxx
+# TWILIO_AUTH_TOKEN=xxxxxxxx
+# TWILIO_FROM=+15551234567

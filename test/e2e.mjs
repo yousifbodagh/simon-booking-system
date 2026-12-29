@@ -120,4 +120,16 @@ const texts = (await ok("GET", "/api/admin/messages")).messages;
 assert.ok(!texts.some((m) => m.detail.includes("Zero Fades")), "alias leaked into a text");
 assert.ok((await bookings()).some((b) => b.alias === "Michael Zero Fades" && b.contact_name === "Michael"));
 
+// A repeat online booking updates the name but not the alias, and only the booker becomes a client.
+const clientsBefore = (await ok("GET", "/api/admin/clients")).clients.length;
+const open = (await ok("GET", "/api/availability?duration=55")).days[0].slots[0];
+const again = await ok("POST", "/api/bookings", { name: "Mike", phone: "(905) 555-0188", startAt: open, acceptedPolicy: true,
+  people: [{ name: "Mike", serviceIds: [1] }, { name: "Junior", serviceIds: [4] }] });
+await ok("POST", "/api/bookings/verify", { pendingId: again.pendingId, code: await lastCode() });
+const { clients } = await ok("GET", "/api/admin/clients");
+assert.equal(clients.length, clientsBefore, "no client for the second person");
+assert.ok(!clients.some((c) => c.name === "Junior"));
+const mike = (await ok("GET", "/api/admin/clients?q=" + encodeURIComponent("(905) 555-0188"))).clients;
+assert.deepEqual(mike.map((c) => [c.name, c.alias]), [["Mike", "Michael Zero Fades"]]);
+
 console.log("End-to-end checks passed");

@@ -143,7 +143,10 @@ async function sendConfirmation(env: Env, id: number) {
 }
 
 async function listClients(env: Env, url: URL) {
-  const q = `%${(url.searchParams.get("q") ?? "").slice(0, 60).replace(/[%_\\]/g, "\\$&")}%`;
+  const typed = (url.searchParams.get("q") ?? "").slice(0, 60);
+  // A formatted number is matched on its digits.
+  const term = /^[\d\s()+.\-]+$/.test(typed) ? typed.replace(/\D/g, "") : typed;
+  const q = `%${term.replace(/[%_\\]/g, "\\$&")}%`;
   const { results } = await env.DB.prepare(
     `SELECT c.id, c.name, c.alias, c.phone, c.email, c.notes, ${FLAGS} FROM clients c
      WHERE c.alias LIKE ?1 ESCAPE '\\' OR c.name LIKE ?1 ESCAPE '\\' OR c.phone LIKE ?1 ESCAPE '\\' ORDER BY COALESCE(c.alias, c.name) COLLATE NOCASE LIMIT 200`,

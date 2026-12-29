@@ -40,4 +40,27 @@ export const calendarDate = (date, opts = { weekday: "short", month: "short", da
 
 export const money = (cents) => `$${(cents / 100).toFixed(cents % 100 ? 2 : 0)}`;
 
+/** "9055550123" -> "(905) 555-0123", as far as it has been typed. Never more than 10 digits. */
+export function formatPhoneInput(value) {
+  // North American area codes never start with 0 or 1, so a leading +1 / 1 can be dropped.
+  const d = value.replace(/\D/g, "").replace(/^[01]+/, "").slice(0, 10);
+  if (d.length <= 3) return d && `(${d}`;
+  if (d.length <= 6) return `(${d.slice(0, 3)}) ${d.slice(3)}`;
+  return `(${d.slice(0, 3)}) ${d.slice(3, 6)}-${d.slice(6)}`;
+}
+
+/** Keeps a phone box formatted while typing or pasting, without the cursor jumping. */
+export function maskPhone(input) {
+  input.addEventListener("input", () => {
+    const digitsBefore = input.value.slice(0, input.selectionStart).replace(/\D/g, "").length;
+    const atEnd = input.selectionStart === input.value.length;
+    input.value = formatPhoneInput(input.value);
+    if (atEnd) return;
+    let pos = 0;
+    for (let seen = 0; pos < input.value.length && seen < digitsBefore; pos++) if (/\d/.test(input.value[pos])) seen++;
+    input.setSelectionRange(pos, pos);
+  });
+  return input;
+}
+
 export const phone = (p) => p.replace(/^\+1(\d{3})(\d{3})(\d{4})$/, "($1) $2-$3");

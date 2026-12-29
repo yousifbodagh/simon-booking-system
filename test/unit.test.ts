@@ -66,3 +66,11 @@ test("spaces start times by the chosen step", () => {
   const starts = openStarts({ date: "2027-01-15", tz, windows: [[600, 660]], durationMin: 30, busy: new Set(), earliest: 0, stepMin: 10 });
   assert.deepEqual(starts, [600, 610, 620, 630].map(at));
 });
+
+test("formats and limits phone numbers as they're typed", async () => {
+  // @ts-ignore plain browser module
+  const { formatPhoneInput: f } = await import("../public/common.js");
+  assert.deepEqual(["", "9", "905", "9055", "9055550", "9055550123"].map(f), ["", "(9", "(905", "(905) 5", "(905) 555-0", "(905) 555-0123"]);
+  assert.equal(f("+1 905-555-0123"), "(905) 555-0123");
+  assert.equal(f("905555012399999"), "(905) 555-0123");
+});

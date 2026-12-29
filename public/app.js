@@ -1,4 +1,4 @@
-import { api, calendarDate, day, h, money, render, time } from "/common.js";
+import { api, calendarDate, day, h, maskPhone, money, render, time } from "/common.js";
 
 const view = document.getElementById("view");
 const errorBox = document.getElementById("error");
@@ -18,13 +18,45 @@ function showError(message) {
   if (message) errorBox.scrollIntoView({ block: "nearest" });
 }
 
+// Each step is a history entry, so the phone's back gesture goes back a step instead of leaving.
+let current = 0;
+let renders = 0; // lets slow requests notice that the customer has moved on
+let booked = false;
+let flash = ""; // message to show once we've stepped back
+history.replaceState({ step: 0 }, "");
+
+const goBackTo = (step) => history.go(step - current);
+
 function show(step, ...content) {
   showError("");
+  renders++;
+  if (step > current && step < 4) history.pushState({ step }, "");
+  current = step;
   document.getElementById("steps").replaceChildren(
-    ...STEPS.map((label, i) => h("li", { class: i < step ? "done" : i === step ? "current" : "" }, label)),
+    ...STEPS.map((label, i) => h("li", { class: i < step ? "done" : i === step ? "current" : "" },
+      // Earlier steps can be tapped until the booking is made.
+      i < step && step < 4 ? h("button", { type: "button", class: "step", onclick: () => goBackTo(i) }, label) : label)),
   );
-  render(view, ...content);
+  render(view,
+    step > 0 && step < 4 && h("button", { type: "button", class: "link back", onclick: () => goBackTo(0) }, "‹ Add services or people"),
+    ...content);
   window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+window.addEventListener("popstate", (e) => {
+  if (booked) return location.reload(); // start a fresh booking
+  current = e.state?.step ?? 0;
+  const message = flash;
+  flash = "";
+  if (current === 0) servicesStep();
+  else if (current === 1 || !state.startAt) loadTimes(message);
+  else detailsStep();
+});
+
+/** The chosen time was taken: go back to the list of times and say why. */
+function timeTaken(message) {
+  flash = message;
+  goBackTo(1);
 }
 
 const service = (id) => info.services.find((s) => s.id === id);
@@ -85,10 +117,13 @@ function servicesStep() {
 
 async function loadTimes(message) {
   show(1, h("p", {}, "Finding open times…"));
+  const mine = renders;
   try {
-    state.days = (await api(`/api/availability?duration=${totalMinutes()}`)).days;
+    const { days } = await api(`/api/availability?duration=${totalMinutes()}`);
+    if (mine !== renders) return;
+    state.days = days;
   } catch (e) {
-    servicesStep();
+    if (mine !== renders) return;
     return showError(e.message);
   }
   if (!state.days.some((d) => d.date === state.date)) state.date = state.days[0]?.date ?? null;
@@ -120,7 +155,6 @@ function timeStep() {
             type: "button", class: start === state.startAt ? "chip selected" : "chip",
             onclick: () => { state.startAt = start; detailsStep(); },
           }, time(start, info.timezone)))))),
-    h("div", { class: "actions" }, h("button", { type: "button", class: "ghost", onclick: servicesStep }, "Back")),
   );
 }
 
@@ -138,18 +172,22 @@ function totalLine() {
 }
 
 function detailsStep() {
-  const field = (key, label, attrs) =>
-    h("label", {}, label, h("input", { ...attrs, value: state[key], oninput: (e) => (state[key] = e.target.value) }));
+  const field = (key, label, attrs) => {
+    const input = h("input", { ...attrs, value: state[key] });
+    if (attrs.type === "tel") maskPhone(input); // formats first, so the saved value is formatted
+    input.addEventListener("input", () => (state[key] = input.value));
+    return h("label", {}, label, input);
+  };
   show(2,
     h("h2", {}, "Your details"),
     summary(),
     h("form", { onsubmit: (e) => { e.preventDefault(); askPolicy(); } },
       field("name", "Name", { required: true, maxLength: 60, autocomplete: "name" }),
-      field("phone", "Mobile number", { required: true, type: "tel", autocomplete: "tel", placeholder: "(905) 555-0123" }),
+      field("phone", "Mobile number", { required: true, type: "tel", inputMode: "tel", autocomplete: "tel", placeholder: "(905) 555-0123" }),
       field("email", "Email (optional)", { type: "email", maxLength: 120, autocomplete: "email" }),
       h("p", { class: "muted" }, "We'll text a code to confirm it's you, then send your confirmation and reminders to this number."),
       h("div", { class: "actions" },
-        h("button", { type: "button", class: "ghost", onclick: timeStep }, "Back"),
+        h("button", { type: "button", class: "ghost", onclick: () => goBackTo(1) }, "Back"),
         h("button", { type: "submit", class: "primary" }, "Book"))),
   );
 }
@@ -172,6 +210,7 @@ async function requestCode() {
   if (sending) return;
   sending = true;
   showError("");
+  const mine = renders;
   try {
     const res = await api("/api/bookings", {
       method: "POST",
@@ -180,10 +219,12 @@ async function requestCode() {
         people: state.people.map((p, i) => ({ name: personName(p, i), serviceIds: p.serviceIds })),
       },
     });
+    if (mine !== renders) return;
     state.pendingId = res.pendingId;
     codeStep();
   } catch (e) {
-    if (e.status === 409) await loadTimes(e.message);
+    if (mine !== renders) return;
+    if (e.status === 409) timeTaken(e.message);
     else showError(e.message);
   } finally {
     sending = false;
@@ -203,10 +244,10 @@ function codeStep() {
         submit.disabled = true;
         showError("");
         try {
-          const booked = await api("/api/bookings/verify", { method: "POST", body: { pendingId: state.pendingId, code: input.value } });
-          doneStep(booked);
+          const result = await api("/api/bookings/verify", { method: "POST", body: { pendingId: state.pendingId, code: input.value } });
+          doneStep(result);
         } catch (err) {
-          if (err.status === 409) await loadTimes(err.message);
+          if (err.status === 409) timeTaken(err.message);
           else showError(err.message);
           submit.disabled = false;
         }
@@ -214,20 +255,21 @@ function codeStep() {
     },
       h("label", {}, "Verification code", input),
       h("div", { class: "actions" },
-        h("button", { type: "button", class: "ghost", onclick: detailsStep }, "Back"),
+        h("button", { type: "button", class: "ghost", onclick: () => goBackTo(2) }, "Back"),
         submit)),
     h("button", { type: "button", class: "link", onclick: requestCode }, "Send a new code"),
   );
   input.focus();
 }
 
-function doneStep(booked) {
+function doneStep(result) {
+  booked = true;
   show(4,
     h("div", { class: "success", "aria-hidden": "true" }, "✓"),
     h("h2", {}, "Booking confirmed"),
     h("div", { class: "summary" },
-      h("strong", {}, `${day(booked.startAt, info.timezone)} at ${time(booked.startAt, info.timezone)}`),
-      h("ul", {}, booked.people.map((p) => h("li", {}, `${p.name} — ${p.services.join(" + ")}`))),
+      h("strong", {}, `${day(result.startAt, info.timezone)} at ${time(result.startAt, info.timezone)}`),
+      h("ul", {}, result.people.map((p) => h("li", {}, `${p.name} — ${p.services.join(" + ")}`))),
       totalLine()),
     h("p", {}, "A confirmation text is on its way. We'll remind you 24 hours and 1 hour before."),
     h("p", { class: "muted" }, `${info.policy} ${info.contactText}`),

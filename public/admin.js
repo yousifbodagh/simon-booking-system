@@ -1,5 +1,5 @@
 import { parseContacts } from "/contacts.js";
-import { api, calendarDate, day, h, money, phone, render, time } from "/common.js";
+import { api, calendarDate, day, h, maskPhone, money, phone, render, time } from "/common.js";
 
 const view = document.getElementById("view");
 const tabs = document.getElementById("tabs");
@@ -114,7 +114,7 @@ async function newAppointmentScreen(client) {
   // The name goes in their texts, so never prefill a whole alias: suggest its first word.
   const realName = (c) => c.name || c.alias?.split(" ")[0] || "";
   const name = h("input", { maxLength: 60, value: client ? realName(client) : "" });
-  const number = h("input", { type: "tel", value: client ? phone(client.phone) : "", placeholder: "(905) 555-0123" });
+  const number = maskPhone(h("input", { type: "tel", value: client ? phone(client.phone) : "", placeholder: "(905) 555-0123" }));
   const matches = h("div", { class: "matches" });
   name.oninput = () => run(async () => {
     const q = name.value.trim();
@@ -170,7 +170,7 @@ async function newAppointmentScreen(client) {
 
 function newClientScreen() {
   const name = h("input", { maxLength: 60 });
-  const number = h("input", { type: "tel", placeholder: "(905) 555-0123" });
+  const number = maskPhone(h("input", { type: "tel", placeholder: "(905) 555-0123" }));
   const alias = h("input", { maxLength: 60, placeholder: "e.g. Michael Zero Fades" });
   const email = h("input", { type: "email", maxLength: 120 });
   const notes = h("textarea", { rows: 4, maxLength: 4000 });

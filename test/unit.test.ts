@@ -74,3 +74,23 @@ test("formats and limits phone numbers as they're typed", async () => {
   assert.equal(f("+1 905-555-0123"), "(905) 555-0123");
   assert.equal(f("905555012399999"), "(905) 555-0123");
 });
+
+test("signs in to Twilio with an API key when given, else the auth token", async () => {
+  const { sendSms } = await import("../src/sms.ts");
+  const real = globalThis.fetch;
+  const calls: { url: string; auth: string }[] = [];
+  globalThis.fetch = (async (url: string, init: { headers: { authorization: string } }) => {
+    calls.push({ url, auth: atob(init.headers.authorization.slice(6)) });
+    return new Response("{}", { status: 201 });
+  }) as unknown as typeof fetch;
+  const DB = { prepare: () => ({ bind: () => ({ run: async () => ({}) }) }) };
+  const base = { DB, TWILIO_ACCOUNT_SID: "AC1", TWILIO_FROM: "+19055550000", TWILIO_AUTH_TOKEN: "token" };
+  try {
+    await sendSms(base as never, "+19055550001", "hi", "code");
+    await sendSms({ ...base, TWILIO_API_KEY_SID: "SK1", TWILIO_API_KEY_SECRET: "shh" } as never, "+19055550001", "hi", "code");
+  } finally {
+    globalThis.fetch = real;
+  }
+  assert.deepEqual(calls.map((c) => c.auth), ["AC1:token", "SK1:shh"]);
+  assert.ok(calls.every((c) => c.url.includes("/Accounts/AC1/")));
+});

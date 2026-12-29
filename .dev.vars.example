@@ -5,5 +5,7 @@ SESSION_SECRET=any-long-random-string-at-least-32-characters
 SMS_MODE=log
 # For real texts, remove SMS_MODE and set:
 # TWILIO_ACCOUNT_SID=ACxxxxxxxx
-# TWILIO_AUTH_TOKEN=xxxxxxxx
+# TWILIO_API_KEY_SID=SKxxxxxxxx
+# TWILIO_API_KEY_SECRET=xxxxxxxx
+# (or TWILIO_AUTH_TOKEN=xxxxxxxx instead of the two API key lines)
 # TWILIO_FROM=+15551234567

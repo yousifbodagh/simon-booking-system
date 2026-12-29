@@ -7,10 +7,14 @@ export type SmsKind = "code" | "confirmation" | "reminder_24h" | "reminder_1h";
 export async function sendSms(env: Env, to: string, body: string, kind: SmsKind): Promise<boolean> {
   let status = "sent";
   let detail = "";
+  // [user, password] for Twilio. The account SID is still needed in the address when using an API key.
+  const [user, secret] = env.TWILIO_API_KEY_SID && env.TWILIO_API_KEY_SECRET
+    ? [env.TWILIO_API_KEY_SID, env.TWILIO_API_KEY_SECRET]
+    : [env.TWILIO_ACCOUNT_SID, env.TWILIO_AUTH_TOKEN];
   if (env.SMS_MODE === "log") {
     status = "logged";
     detail = body; // test mode only: real message bodies (and codes) are never stored
-  } else if (!env.TWILIO_ACCOUNT_SID || !env.TWILIO_AUTH_TOKEN || !(env.TWILIO_FROM || env.TWILIO_MESSAGING_SERVICE_SID)) {
+  } else if (!env.TWILIO_ACCOUNT_SID || !user || !secret || !(env.TWILIO_FROM || env.TWILIO_MESSAGING_SERVICE_SID)) {
     status = "failed";
     detail = "Twilio is not configured";
   } else {
@@ -20,7 +24,7 @@ export async function sendSms(env: Env, to: string, body: string, kind: SmsKind)
     try {
       const res = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${env.TWILIO_ACCOUNT_SID}/Messages.json`, {
         method: "POST",
-        headers: { authorization: `Basic ${btoa(`${env.TWILIO_ACCOUNT_SID}:${env.TWILIO_AUTH_TOKEN}`)}` },
+        headers: { authorization: `Basic ${btoa(`${user}:${secret}`)}` },
         body: params,
       });
       if (!res.ok) {

@@ -36,12 +36,13 @@ npm run db:remote                         # apply any new database migrations
 npx wrangler secret put ADMIN_PASSWORD    # Simon's password, long and unique
 npx wrangler secret put SESSION_SECRET    # e.g. output of: openssl rand -hex 32
 npx wrangler secret put TWILIO_ACCOUNT_SID
-npx wrangler secret put TWILIO_AUTH_TOKEN
+npx wrangler secret put TWILIO_API_KEY_SID      # starts with SK
+npx wrangler secret put TWILIO_API_KEY_SECRET   # shown once when you create the key
 npx wrangler secret put TWILIO_FROM       # your Twilio number, like +19055551234
 npm run deploy
 ```
 
-Do **not** set `SMS_MODE` in production. To use a Twilio Messaging Service instead of a single number,
+You can set `TWILIO_AUTH_TOKEN` instead of the two API key secrets. Do **not** set `SMS_MODE` in production. To use a Twilio Messaging Service instead of a single number,
 set `TWILIO_MESSAGING_SERVICE_SID` rather than `TWILIO_FROM`.
 
 The location starts as Main & Bronte, Milton. Open `/admin` → **Settings** to add the address and how to cancel.

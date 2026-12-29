@@ -4,12 +4,17 @@ import type { Env } from "./env.ts";
 import { HttpError, json } from "./http.ts";
 import { availability, publicInfo, requestCode, verifyCode } from "./public.ts";
 import { cleanUp, sendDueReminders } from "./reminders.ts";
+import { staticFile } from "./static.ts";
 
 async function route(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
   const url = new URL(req.url);
-  if (!url.pathname.startsWith("/api/")) return new Response("Not found", { status: 404 });
-  if (!env.ADMIN_PASSWORD || env.ADMIN_PASSWORD.length < 8 || !env.SESSION_SECRET || env.SESSION_SECRET.length < 16) {
-    throw new HttpError(503, "Setup incomplete: set the ADMIN_PASSWORD (8+ characters) and SESSION_SECRET (16+) secrets");
+  if (!url.pathname.startsWith("/api/")) return staticFile(req, url.pathname);
+  if (!env.SESSION_SECRET || env.SESSION_SECRET.length < 16) {
+    throw new HttpError(503, "Setup incomplete: set the SESSION_SECRET (16+ characters) secret");
+  }
+  // The booking page works without it; the admin stays locked until it is set.
+  if (url.pathname.startsWith("/api/admin/") && (!env.ADMIN_PASSWORD || env.ADMIN_PASSWORD.length < 8)) {
+    throw new HttpError(503, "Setup incomplete: set the ADMIN_PASSWORD secret (8+ characters) in Cloudflare");
   }
   const origin = req.headers.get("origin");
   if (req.method !== "GET" && origin && new URL(origin).host !== url.host) throw new HttpError(403, "Forbidden");

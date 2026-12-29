@@ -3,18 +3,24 @@
   "name": "simons-snips",
   "main": "src/index.ts",
   "compatibility_date": "2026-12-01",
-  "assets": { "directory": "public" },
+  // Pages are bundled into the Worker (see src/static.ts).
+  "rules": [
+    { "type": "Text", "globs": ["**/*.html", "**/*.css", "**/public/*.js", "**/*.webmanifest"], "fallthrough": false },
+    { "type": "Data", "globs": ["**/*.png"], "fallthrough": false }
+  ],
   "version_metadata": { "binding": "CF_VERSION_METADATA" },
   "d1_databases": [
     {
       "binding": "DB",
       "database_name": "simons-snips",
-      // Replace with the id printed by: npx wrangler d1 create simons-snips
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "57b569a4-8893-4813-bcfb-bb2ab6414554",
       "migrations_dir": "migrations"
     }
   ],
   // Reminder texts are checked every 5 minutes.
   "triggers": { "crons": ["*/5 * * * *"] },
+  "workers_dev": true,
+  // No extra public copies of older versions pointing at the live database.
+  "preview_urls": false,
   "observability": { "enabled": true }
 }

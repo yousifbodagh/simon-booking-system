@@ -32,8 +32,7 @@ With `SMS_MODE=log` no texts are sent; codes and messages show under **Admin →
 
 ```bash
 npx wrangler login
-npx wrangler d1 create simons-snips       # copy the database_id into wrangler.jsonc
-npm run db:remote
+npm run db:remote                         # apply any new database migrations
 npx wrangler secret put ADMIN_PASSWORD    # Simon's password, long and unique
 npx wrangler secret put SESSION_SECRET    # e.g. output of: openssl rand -hex 32
 npx wrangler secret put TWILIO_ACCOUNT_SID

@@ -11,7 +11,7 @@ Online booking for an at-home barber. One Cloudflare Worker, a D1 database, Twil
 give name and mobile (email optional), accept the 24-hour cancellation policy, and confirm with a
 texted 6-digit code. They get a confirmation text and reminders 24 hours and 1 hour before.
 
-**Simon:** private aliases for clients, import of phone contacts, add clients and book appointments himself (any time that doesn't overlap, with or without a confirmation text), weekly hours (with breaks), special days, services and prices, notices, appointments
+**Simon:** private aliases for clients, import of phone contacts, add clients and book appointments himself (any time that doesn't overlap, with or without a confirmation text), weekly hours (with breaks), special hours, services and prices, notices, appointments
 (completed / no show / cancelled), the service fee and tip for each visit with totals, client notes, automatic no-show and cancellation flags, and the
 public intersection and city. The full address is private and only goes into texts if he ticks the box.
 
@@ -76,7 +76,8 @@ It needs a connection and stores no client data on the phone.
 - Only Canadian and US (+1) numbers are accepted.
 - Customers can't cancel online; they contact Simon, who marks it in the admin.
 - A time is reserved when the code is confirmed, not before.
-- Changing hours or adding a special day does not move or cancel existing appointments.
+- Reminders only go out between 8 AM and 9 PM (shop time). A 1-hour reminder that would fall outside that is skipped; a day-before one moves to that morning or evening.
+- Changing hours or adding special hours does not move or cancel existing appointments.
 - Code texts are limited per phone, per IP and per day (150) to protect the Twilio bill.
 - "Client cancelled" flags the client; "I cancelled" does not, and does not text them.
 

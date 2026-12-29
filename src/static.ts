@@ -19,6 +19,8 @@ import contactsJs from "../public/contacts.js";
 // @ts-ignore
 import swJs from "../public/sw.js";
 // @ts-ignore
+import calendarJs from "../public/calendar.js";
+// @ts-ignore
 import manifest from "../public/admin.webmanifest";
 // @ts-ignore bundled as binary
 import icon192 from "../public/icons/icon-192.png";
@@ -41,6 +43,7 @@ const FILES: Record<string, [body: string | ArrayBuffer, type: string]> = {
   "/common.js": [commonJs, JS],
   "/contacts.js": [contactsJs, JS],
   "/sw.js": [swJs, JS],
+  "/calendar.js": [calendarJs, JS],
   "/admin.webmanifest": [manifest, "application/manifest+json"],
   "/icons/icon-192.png": [icon192, "image/png"],
   "/icons/icon-512.png": [icon512, "image/png"],

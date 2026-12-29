@@ -170,7 +170,7 @@ export async function requestCode(env: Env, req: Request): Promise<Response> {
     env.DB.prepare("INSERT INTO pending_bookings (id, phone, payload, code_hash, expires_at) VALUES (?, ?, ?, ?, ?)")
       .bind(id, phone, JSON.stringify(payload), await hmac(env.SESSION_SECRET, `code:${id}:${code}`), now() + CODE_TTL),
   ]);
-  const sent = await sendSms(env, phone, `${s.business_name}: your code is ${code}. It expires in 10 minutes.`, "code");
+  const sent = await sendSms(env, phone, `Hi there! Your ${s.business_name} code is ${code}. It expires in 10 minutes.`, "code");
   if (!sent) throw new HttpError(502, "We couldn't text that number. Check it and try again.");
   return json({ pendingId: id });
 }

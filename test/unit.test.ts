@@ -94,3 +94,75 @@ test("signs in to Twilio with an API key when given, else the auth token", async
   assert.deepEqual(calls.map((c) => c.auth), ["AC1:token", "SK1:shh"]);
   assert.ok(calls.every((c) => c.url.includes("/Accounts/AC1/")));
 });
+
+test("reminders stay within 8 AM to 9 PM", async () => {
+  const { reminderSendAt } = await import("../src/reminders.ts");
+  const { localParts, zonedToUtc } = await import("../src/time.ts");
+  const tz = "America/Toronto";
+  const at = (date: string, h: number, m = 0) => zonedToUtc(date, h * 60 + m, tz)!;
+  const sent = (kind: "reminder_24h" | "reminder_1h", start: number) => {
+    const t = reminderSendAt(kind, start, tz);
+    if (t === null) return null;
+    const l = localParts(t, tz);
+    return `${l.date} ${Math.floor(l.minutes / 60)}:${String(l.minutes % 60).padStart(2, "0")}`;
+  };
+  assert.equal(sent("reminder_1h", at("2027-01-06", 8)), null); // due 7 AM
+  assert.equal(sent("reminder_1h", at("2027-01-06", 9)), "2027-01-06 8:00");
+  assert.equal(sent("reminder_1h", at("2027-01-06", 22)), "2027-01-06 21:00");
+  assert.equal(sent("reminder_1h", at("2027-01-06", 22, 30)), null);
+  assert.equal(sent("reminder_24h", at("2027-01-06", 14)), "2027-01-05 14:00");
+  assert.equal(sent("reminder_24h", at("2027-01-06", 7)), "2027-01-05 8:00");
+  assert.equal(sent("reminder_24h", at("2027-01-06", 22)), "2027-01-05 20:45");
+});
+
+test("texts are friendly, plain characters only", () => {
+  const settings = { business_name: "Simon's Snips", timezone: "America/Toronto" };
+  const people = [{ name: "Alex Smith", services: [{ name: "Haircut" }] }];
+  for (const kind of ["confirmation", "reminder_24h", "reminder_1h"] as const) {
+    const text = bookingText(kind, settings, 1800000000, people);
+    assert.match(text, /^Hi Alex! /);
+    assert.match(text, /^[\x20-\x7e\n]+$/);
+  }
+});
+
+test("the sender holds reminders in quiet hours and skips the ones it should", async () => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const { readFileSync } = await import("node:fs");
+  const { sendDueReminders } = await import("../src/reminders.ts");
+  const { zonedToUtc } = await import("../src/time.ts");
+  const db = new DatabaseSync(":memory:");
+  db.exec(readFileSync("migrations/0001_init.sql", "utf8"));
+  // Just enough of D1 for the sender.
+  const prepare = (sql: string) => {
+    let args: any[] = [];
+    const named = () => (/\?\d/.test(sql) ? [Object.fromEntries(args.map((v, i) => [`?${i + 1}`, v]))] : args);
+    const stmt = {
+      bind: (...a: any[]) => ((args = a), stmt),
+      all: async () => ({ results: db.prepare(sql).all(...named()) }),
+      first: async () => db.prepare(sql).get(...named()) ?? null,
+      run: async () => ({ meta: { changes: Number(db.prepare(sql).run(...named()).changes) } }),
+    };
+    return stmt;
+  };
+  const env = { DB: { prepare }, SMS_MODE: "log" } as never;
+  const at = (day: string, h: number, m = 0) => zonedToUtc(day, h * 60 + m, "America/Toronto")!;
+  const book = (id: number, start: number) => {
+    db.prepare("INSERT INTO clients (id, phone, name, created_at) VALUES (?, ?, 'Al', 0)").run(id, `+1905555000${id}`);
+    db.prepare("INSERT INTO bookings (id, ref, client_id, contact_name, start_at, end_at, created_at) VALUES (?, ?, ?, 'Al', ?, ?, 0)").run(id, `R${id}`, id, start, start + 1800);
+  };
+  book(1, at("2027-01-06", 8)); // 1-hour reminder would be 7 AM
+  book(2, at("2027-01-07", 22)); // day-before reminder would be 10 PM
+  const sent = () => db.prepare("SELECT id, reminder_24_at IS NOT NULL AS day, reminder_1_at IS NOT NULL AS hour FROM bookings ORDER BY id").all().map((r: any) => `${r.id}:${r.day}${r.hour}`);
+  const log = console.log;
+  console.log = () => {};
+  try {
+    await sendDueReminders(env, at("2027-01-06", 7)); // before 8 AM: nothing
+    assert.deepEqual(sent(), ["1:00", "2:00"]);
+    await sendDueReminders(env, at("2027-01-06", 8, 1)); // too late for booking 1's hour reminder
+    assert.deepEqual(sent(), ["1:00", "2:00"]);
+    await sendDueReminders(env, at("2027-01-06", 20, 45)); // booking 2's goes out early
+    assert.deepEqual(sent(), ["1:00", "2:10"]);
+  } finally {
+    console.log = log;
+  }
+});

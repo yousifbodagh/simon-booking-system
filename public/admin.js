@@ -1,3 +1,4 @@
+import { monthGrid, placer, rangeFor, shift, step, timeGrid, title, weekStrip } from "/calendar.js";
 import { parseContacts } from "/contacts.js";
 import { api, calendarDate, day, h, maskPhone, money, phone, render, time } from "/common.js";
 
@@ -12,14 +13,16 @@ const TIMEZONES = [
 ];
 
 const todayIn = (tz) => new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(new Date());
-const shift = (date, n) => new Date(Date.parse(`${date}T12:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
 const toClock = (min) => `${String(Math.floor(min / 60) % 24).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`;
+const toTime = (min) => `${((Math.floor(min / 60) + 11) % 12) + 1}:${String(min % 60).padStart(2, "0")} ${min % 1440 < 720 ? "AM" : "PM"}`;
 const toMinutes = (clock) => (clock ? Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3, 5)) : NaN);
 
 function notify(id, message) {
-  for (const other of ["error", "saved"]) document.getElementById(other).hidden = true;
+  // Messages go inside the appointment sheet when it's open, since it covers the page.
+  const scope = document.querySelector("dialog[open]") ?? document;
+  for (const other of ["error", "saved"]) for (const el of document.querySelectorAll(`.${other}`)) el.hidden = true;
   if (!message) return;
-  const el = document.getElementById(id);
+  const el = scope.querySelector(`.${id}`);
   el.textContent = message;
   el.hidden = false;
   el.scrollIntoView({ block: "nearest" });
@@ -51,18 +54,19 @@ const flags = (c) => [
 ];
 
 function paymentRow(b, reload) {
-  const amount = (cents) => h("input", { type: "number", min: 0, step: "0.01", inputMode: "decimal", value: cents == null ? "" : cents / 100 });
+  const amount = (cents, label) => h("input", { type: "number", min: 0, step: "0.01", inputMode: "decimal", placeholder: "0", "aria-label": label, value: cents == null ? "" : cents / 100 });
   // Suggest the booked price until an amount has been saved.
-  const fee = amount(b.fee_cents ?? (b.tip_cents == null && b.status !== "no_show" ? b.quoted_cents : null));
-  const tip = amount(b.tip_cents);
+  const fee = amount(b.fee_cents ?? (b.tip_cents == null && b.status !== "no_show" ? b.quoted_cents : null), "Service fee $");
+  const tip = amount(b.tip_cents, "Tip $");
   const cents = (input) => (input.value === "" ? null : Math.round(Number(input.value) * 100));
-  return h("div", { class: "row payment" },
-    h("label", {}, "Service fee $", fee),
-    h("label", {}, "Tip $", tip),
+  const field = (label, input) => h("label", { class: "money" }, h("span", {}, label), h("i", {}, "$"), input);
+  return h("div", { class: "payment" },
+    field("Fee", fee),
+    field("Tip", tip),
     button(b.fee_cents == null && b.tip_cents == null ? "Save payment" : "Update payment", () => run(async () => {
       await send("POST", `/bookings/${b.id}/payment`, { feeCents: cents(fee), tipCents: cents(tip) });
       await reload();
-    }, "Payment saved.")));
+    }, "Payment saved."), "save"));
 }
 
 function earnings(bookings) {
@@ -73,6 +77,9 @@ function earnings(bookings) {
       h("div", {}, h("span", { class: "muted" }, label), h("strong", {}, money(v)))));
 }
 
+const initials = (name) => name.trim().split(/\s+/).slice(0, 2).map((w) => w[0] ?? "").join("").toUpperCase();
+const avatar = (name) => h("span", { class: "avatar", "aria-hidden": "true" }, initials(name) || "?");
+
 function bookingCard(b, tz, reload, { showDate = false, showClient = true } = {}) {
   const set = (status, cancelledBy, question) => () => {
     if (question && !confirm(question)) return;
@@ -81,52 +88,75 @@ function bookingCard(b, tz, reload, { showDate = false, showClient = true } = {}
       await reload();
     });
   };
-  const label = { booked: "", completed: "Completed", no_show: "No show", cancelled: b.cancelled_by === "barber" ? "Cancelled by you" : "Cancelled by client" }[b.status];
-  return h("article", { class: `item ${b.status}` },
+  const status = { booked: "Booked", completed: "Completed", no_show: "No show", cancelled: b.cancelled_by === "barber" ? "Cancelled by you" : "Cancelled by client" }[b.status];
+  const minutes = (b.end_at - b.start_at) / 60;
+  const name = shownName(b, b.contact_name);
+  const upcoming = b.start_at * 1000 > Date.now();
+  return h("article", { class: `item appt ${b.status}` },
     h("header", {},
-      h("strong", {}, `${showDate ? `${day(b.start_at, tz)}, ` : ""}${time(b.start_at, tz)} – ${time(b.end_at, tz)}`),
-      h("span", {},
-        label && h("span", { class: `badge ${b.status === "completed" ? "completed" : "flag"}` }, label),
-        b.late_cancel ? h("span", { class: "badge flag" }, "Less than 24h notice") : null)),
-    showClient && h("p", {},
-      button(shownName(b, b.contact_name), () => clientScreen(b.client_id), "link"), bookedAs(b, b.contact_name), " ",
-      h("a", { href: `tel:${b.phone}` }, phone(b.phone)), b.email ? ` · ${b.email}` : "", flags(b)),
-    b.people.map((p) => h("p", {}, `${p.name} — ${p.services.join(" + ")} (${p.duration} min)`)),
+      h("div", {},
+        showDate && h("small", {}, day(b.start_at, tz)),
+        h("h3", {}, `${time(b.start_at, tz)} – ${time(b.end_at, tz)}`),
+        h("small", {}, `${minutes} min`)),
+      h("span", { class: `pill ${b.status}` }, status)),
+    b.late_cancel ? h("p", { class: "warn" }, "Cancelled with less than 24 hours' notice") : null,
+    showClient && h("div", { class: "who" },
+      avatar(name),
+      h("div", { class: "who-text" },
+        h("div", {}, button(name, () => { sheet.close(); clientScreen(b.client_id); }, "link"), bookedAs(b, b.contact_name)),
+        h("small", {}, phone(b.phone), b.email ? ` · ${b.email}` : ""),
+        (b.no_shows > 0 || b.cancels > 0) && h("div", {}, flags(b))),
+      h("a", { class: "round", href: `tel:${b.phone}`, "aria-label": `Call ${name}`, title: "Call" }, "📞"),
+      h("a", { class: "round", href: `sms:${b.phone}`, "aria-label": `Text ${name}`, title: "Text" }, "💬")),
+    h("ul", { class: "lines" }, b.people.map((p) => h("li", {},
+      h("div", {}, h("strong", {}, p.services.join(" + ")), h("small", {}, p.name)),
+      h("span", {}, `${p.duration} min`)))),
     showClient && b.notes && h("p", { class: "note" }, b.notes),
     (b.status !== "cancelled" || b.fee_cents != null || b.tip_cents != null) && paymentRow(b, reload),
-    h("div", { class: "row status" },
-      b.status === "booked" ? [
-        button("Completed", set("completed")),
+    b.status === "booked" ? h("div", { class: "decide" },
+      button("✓ Mark completed", set("completed"), "primary done"),
+      h("div", { class: "status" },
         button("No show", set("no_show", null, `Mark ${b.contact_name} as a no-show?`)),
         button("Client cancelled", set("cancelled", "client", `Cancel for ${b.contact_name}? This flags them.`)),
-        button("I cancelled", set("cancelled", "barber", `Cancel this appointment? ${b.contact_name} is NOT texted automatically.`)),
-        b.start_at * 1000 > Date.now() && button("Text confirmation", () => {
-          if (confirm(`Text a confirmation to ${b.contact_name}?`)) run(() => send("POST", `/bookings/${b.id}/confirmation`), "Confirmation sent.");
-        }),
-      ] : button("Undo — back to booked", set("booked"))),
+        button("I cancelled", set("cancelled", "barber", `Cancel this appointment? ${b.contact_name} is NOT texted automatically.`))),
+      upcoming && button("Text confirmation", () => {
+        if (confirm(`Text a confirmation to ${b.contact_name}?`)) run(() => send("POST", `/bookings/${b.id}/confirmation`), "Confirmation sent.");
+      }, "link quiet"))
+      : h("div", { class: "decide" }, button("Undo — back to booked", set("booked"), "link quiet")),
   );
 }
 
+/** Search box over all clients, by alias, name or number. */
+function clientSearch(onPick) {
+  const input = h("input", { type: "search", placeholder: "Search clients by name, alias or number", "aria-label": "Search clients", autocomplete: "off" });
+  const results = h("div", { class: "results" });
+  let latest = 0;
+  input.oninput = () => run(async () => {
+    const mine = ++latest;
+    const q = input.value.trim();
+    if (!q) return render(results);
+    const { clients } = await get(`/clients?q=${encodeURIComponent(q)}`);
+    if (mine !== latest) return; // a newer keystroke has already answered
+    render(results, clients.length ? clients.slice(0, 8).map((c) => h("button", {
+      type: "button", class: "result",
+      onclick: () => { input.value = ""; render(results); onPick(c); },
+    }, h("span", {}, h("strong", {}, shownName(c)), bookedAs(c), flags(c)), h("small", {}, phone(c.phone))))
+      : h("p", { class: "muted" }, "No clients found."));
+  });
+  return h("div", { class: "search" }, input, results);
+}
+
 /** Simon adds an appointment himself: phone or walk-in clients. */
-async function newAppointmentScreen(client) {
+async function newAppointmentScreen(client, slot = {}) {
+  document.body.classList.remove("wide-page");
   const { services, settings } = await get("/setup");
   const bookable = services.filter((s) => s.active);
   // The name goes in their texts, so never prefill a whole alias: suggest its first word.
   const realName = (c) => c.name || c.alias?.split(" ")[0] || "";
   const name = h("input", { maxLength: 60, value: client ? realName(client) : "" });
   const number = maskPhone(h("input", { type: "tel", value: client ? phone(client.phone) : "", placeholder: "(905) 555-0123" }));
-  const matches = h("div", { class: "matches" });
-  name.oninput = () => run(async () => {
-    const q = name.value.trim();
-    const { clients } = q.length > 1 ? await get(`/clients?q=${encodeURIComponent(q)}`) : { clients: [] };
-    render(matches, clients.slice(0, 4).map((c) => button(`${shownName(c)} · ${phone(c.phone)}`, () => {
-      name.value = realName(c);
-      number.value = phone(c.phone);
-      render(matches);
-    })));
-  });
-  const date = h("input", { type: "date", value: scheduleFrom ?? todayIn(settings.timezone) });
-  const at = h("input", { type: "time", step: 300 });
+  const date = h("input", { type: "date", value: slot.date ?? calDate ?? todayIn(settings.timezone) });
+  const at = h("input", { type: "time", step: 300, value: slot.minutes === undefined ? "" : toClock(slot.minutes) });
   const sendText = h("input", { type: "checkbox", checked: true });
   const list = h("div");
   const people = [];
@@ -147,7 +177,9 @@ async function newAppointmentScreen(client) {
     button("‹ Back", () => open("Appointments")),
     h("div", { class: "item" },
       h("h2", {}, "New appointment"),
-      h("label", {}, "Client name", name), matches,
+      clientSearch((c) => { name.value = realName(c); number.value = phone(c.phone); unsaved = true; }),
+      h("p", { class: "muted" }, "Pick an existing client above, or enter someone new."),
+      h("label", {}, "Client name", name),
       h("label", {}, "Mobile number", number),
       h("div", { class: "row" }, h("label", {}, "Date", date), h("label", {}, "Time", at)),
       h("p", { class: "muted" }, "You can book outside your set hours. Overlapping appointments are blocked."),
@@ -162,7 +194,8 @@ async function newAppointmentScreen(client) {
             serviceIds: p.boxes.filter(([, box]) => box.checked).map(([id]) => id),
           })),
         });
-        scheduleFrom = date.value;
+        calDate = date.value;
+        calView = "day";
         for (const tab of tabs.children) tab.classList.toggle("selected", tab.textContent === "Appointments");
         await scheduleScreen();
       }, "Appointment booked."), "primary"))));
@@ -190,29 +223,83 @@ function newClientScreen() {
 }
 
 let shopTz = "America/Toronto";
-let scheduleFrom = null;
-let scheduleDays = 1;
+let calDate = null;
+let calView = "day";
+
+// One appointment's details and actions, over the calendar.
+const sheet = h("dialog", { class: "sheet" });
+document.body.append(sheet);
+sheet.addEventListener("click", (e) => { if (e.target === sheet) sheet.close(); });
+
+function showSheet(booking) {
+  const reload = async () => {
+    const data = await scheduleScreen();
+    const fresh = data.bookings.find((b) => b.id === booking.id);
+    if (fresh) showSheet(fresh);
+    else sheet.close();
+  };
+  render(sheet,
+    h("button", { type: "button", class: "close", "aria-label": "Close", onclick: () => sheet.close() }, "✕"),
+    h("p", { class: "error", role: "alert", hidden: true }),
+    h("p", { class: "saved", role: "status", hidden: true }),
+    bookingCard(booking, shopTz, reload, { showDate: true }));
+  if (!sheet.open) sheet.showModal();
+}
 
 async function scheduleScreen() {
-  scheduleFrom ??= todayIn(shopTz);
-  const data = await get(`/bookings?from=${scheduleFrom}&days=${scheduleDays}`);
+  calDate ??= todayIn(shopTz);
+  // The day view loads its whole week, for the dots above it.
+  const range = rangeFor(calView === "day" ? "week" : calView, calDate);
+  const data = await get(`/bookings?from=${range.from}&days=${range.days}`);
   shopTz = data.timezone;
-  const move = (n) => { scheduleFrom = shift(scheduleFrom, n); run(scheduleScreen); };
-  render(view, 
-    button("+ New appointment", () => run(() => newAppointmentScreen()), "primary add"),
-    h("div", { class: "row toolbar" },
-      button("‹ Earlier", () => move(-scheduleDays)),
-      h("label", {}, "From", h("input", { type: "date", value: scheduleFrom, onchange: (e) => { if (e.target.value) { scheduleFrom = e.target.value; run(scheduleScreen); } } })),
-      h("label", {}, "Show", h("select", { onchange: (e) => { scheduleDays = Number(e.target.value); run(scheduleScreen); } },
-        [[1, "One day"], [7, "Week"], [31, "Month"]].map(([v, t]) => h("option", { value: v, selected: v === scheduleDays }, t)))),
-      button("Today", () => { scheduleFrom = todayIn(shopTz); run(scheduleScreen); }),
-      button("Later ›", () => move(scheduleDays))),
-    h("h2", {}, scheduleDays === 1 ? calendarDate(scheduleFrom, { weekday: "long", month: "long", day: "numeric" }) : `${calendarDate(scheduleFrom)} – ${calendarDate(shift(scheduleFrom, scheduleDays - 1))}`),
-    earnings(data.bookings),
-    data.bookings.length
-      ? h("div", {}, data.bookings.map((b) => bookingCard(b, shopTz, scheduleScreen, { showDate: scheduleDays > 1 })))
-      : h("p", { class: "muted" }, "No appointments."),
-  );
+  const at = placer(shopTz);
+  const today = todayIn(shopTz);
+  const events = data.bookings.filter((b) => b.status !== "cancelled").map((b) => {
+    const { date, minutes } = at(b.start_at);
+    return {
+      date, start: minutes, length: (b.end_at - b.start_at) / 60, status: b.status,
+      label: shownName(b, b.contact_name),
+      detail: b.people.map((p) => p.services.join(" + ")).join(" · "),
+      flagged: b.no_shows > 0 || b.cancels > 0,
+      open: () => showSheet(b),
+    };
+  });
+  const go = (date, mode = calView) => { calDate = date; calView = mode; run(scheduleScreen); };
+  const inView = data.bookings.filter((b) => {
+    const { date } = at(b.start_at);
+    return calView === "day" ? date === calDate : calView === "week" || date.slice(0, 7) === calDate.slice(0, 7);
+  });
+  const cancelled = inView.filter((b) => b.status === "cancelled");
+  const grid = () => calView === "month"
+    ? monthGrid({ date: calDate, from: range.from, events, today, onDay: (d) => go(d, "day") })
+    : timeGrid({
+      dates: calView === "day" ? [calDate] : Array.from({ length: 7 }, (_, i) => shift(range.from, i)),
+      events, hours: data.hours, today, nowMinutes: at(Date.now() / 1000).minutes,
+      onDay: (d) => go(d, "day"),
+      onSlot: (date, minutes) => run(() => newAppointmentScreen(undefined, { date, minutes })),
+    });
+  // A tap on "New appointment" or another tab may have replaced the calendar while we were loading.
+  if (!tabs.querySelector(".selected")?.textContent.startsWith("Appointments")) return data;
+  document.body.classList.add("wide-page");
+  render(view,
+    h("div", { class: "calbar" },
+      h("div", { class: "nav-arrows" },
+        button("‹", () => go(step(calView, calDate, -1)), "arrow"),
+        button("Today", () => go(todayIn(shopTz)), "small"),
+        button("›", () => go(step(calView, calDate, 1)), "arrow")),
+      h("label", { class: "caltitle" }, h("h2", {}, title(calView, calDate)),
+        h("input", { type: "date", "aria-label": "Jump to date", value: calDate, onchange: (e) => e.target.value && go(e.target.value) })),
+      h("div", { class: "segmented" }, [["day", "Day"], ["week", "Week"], ["month", "Month"]].map(([mode, label]) =>
+        button(label, () => go(calDate, mode), mode === calView ? "selected" : ""))),
+      button("+ New appointment", () => run(() => newAppointmentScreen()), "primary new")),
+    clientSearch((c) => clientScreen(c.id)),
+    calView === "day" && weekStrip(calDate, today, new Set(events.map((e) => e.date)), (d) => go(d)),
+    grid(),
+    earnings(inView),
+    cancelled.length > 0 && h("details", {},
+      h("summary", {}, `${cancelled.length} cancelled`),
+      cancelled.map((b) => bookingCard(b, shopTz, scheduleScreen, { showDate: true }))));
+  return data;
 }
 
 function windowsEditor(initial) {
@@ -254,18 +341,27 @@ async function availabilityScreen() {
         await send("PUT", "/weekly", { weekly: editors.map((e) => e.value()) });
       }, "Weekly hours saved."), "primary"))),
     h("div", { class: "item" },
-      h("h2", {}, "Special days"),
-      h("p", { class: "muted" }, "Replaces the weekly hours on one date: a day off, a holiday, extra hours or a longer break."),
+      h("h2", {}, "Special hours"),
+      h("p", { class: "muted" }, "Different hours on one date: a day off, a holiday, extra hours or a longer break."),
+      h("h4", {}, "Add special hours"),
       h("div", { class: "row" }, h("label", {}, "Date", date), h("label", {}, "Label (only you see it)", label)),
       h("label", { class: "check" }, closed, "Closed all day"),
       special.el,
-      h("div", { class: "actions" }, button("Save special day", () => run(async () => {
+      h("div", { class: "actions" }, button("+ Add special hours", () => run(async () => {
+        if (!date.value) throw new Error("Pick a date first.");
+        if (setup.specialDays.some((d) => d.date === date.value) && !confirm(`Replace the special hours already set for ${calendarDate(date.value)}?`)) return;
         await send("PUT", "/special-days", { date: date.value, label: label.value, windows: closed.checked ? [] : special.value() });
         await availabilityScreen();
-      }, "Special day saved."), "primary")),
-      setup.specialDays.map((d) => h("p", {},
-        h("strong", {}, calendarDate(d.date)), ` — ${d.windows.length ? d.windows.map(([a, b]) => `${toClock(a)}–${toClock(b)}`).join(", ") : "Closed"} ${d.label} `,
-        button("Remove", () => run(async () => { await send("DELETE", `/special-days/${d.date}`); await availabilityScreen(); }))))),
+        notify("saved", `Special hours added for ${calendarDate(date.value)}.`);
+      }), "primary")),
+      h("h4", {}, setup.specialDays.length ? `Upcoming (${setup.specialDays.length})` : "Upcoming"),
+      setup.specialDays.length
+        ? h("div", { class: "list" }, setup.specialDays.map((d) => h("div", { class: "row-item" },
+          h("span", { class: "who-text" },
+            h("strong", {}, calendarDate(d.date)),
+            h("small", {}, d.windows.length ? d.windows.map(([a, b]) => `${toTime(a)} – ${toTime(b)}`).join(", ") : "Closed", d.label ? ` · ${d.label}` : "")),
+          button("Remove", () => run(async () => { await send("DELETE", `/special-days/${d.date}`); await availabilityScreen(); }), "link danger"))))
+        : h("p", { class: "muted" }, "None added yet.")),
   );
 }
 
@@ -274,9 +370,13 @@ async function clientsScreen(query = "") {
   const results = h("div");
   const load = async () => {
     const { clients } = await get(`/clients?q=${encodeURIComponent(search.value.trim())}`);
-    render(results, ...(clients.length ? clients.map((c) => h("article", { class: "item" },
-      button(shownName(c), () => clientScreen(c.id), "link"), bookedAs(c), ` ${phone(c.phone)}`, flags(c),
-      c.notes && h("p", { class: "note" }, c.notes))) : [h("p", { class: "muted" }, "No clients found.")]));
+    render(results, clients.length ? h("div", { class: "list" }, clients.map((c) => h("button", { type: "button", class: "row-item", onclick: () => clientScreen(c.id) },
+      avatar(shownName(c)),
+      h("span", { class: "who-text" },
+        h("span", {}, h("strong", {}, shownName(c)), bookedAs(c), flags(c)),
+        h("small", {}, phone(c.phone), c.notes ? ` · ${c.notes}` : "")),
+      h("span", { class: "chevron", "aria-hidden": "true" }, "›"))))
+      : h("p", { class: "muted" }, "No clients found."));
   };
   search.oninput = () => run(load);
   render(view, button("+ Add client", newClientScreen, "primary add"), button("Import contacts", importScreen, "wide add"), h("label", {}, "Find a client", search), results);
@@ -284,6 +384,7 @@ async function clientsScreen(query = "") {
 }
 
 async function clientScreen(id) {
+  document.body.classList.remove("wide-page");
   await run(async () => {
     const { client, bookings, timezone } = await get(`/clients/${id}`);
     const notes = h("textarea", { rows: 5, maxLength: 4000, value: client.notes });
@@ -452,6 +553,8 @@ const SCREENS = {
 };
 
 function open(name) {
+  document.body.classList.remove("wide-page");
+  sheet.close();
   for (const tab of tabs.children) tab.classList.toggle("selected", tab.textContent === name);
   render(view, h("p", {}, "Loading…"));
   run(SCREENS[name]);
@@ -464,6 +567,8 @@ function signedIn(value) {
 
 function loginScreen() {
   signedIn(false);
+  sheet.close();
+  document.body.classList.remove("wide-page");
   const password = h("input", { type: "password", autocomplete: "current-password", required: true });
   render(view, h("form", {
     class: "card",
@@ -472,29 +577,6 @@ function loginScreen() {
       run(async () => {
         await send("POST", "/login", { password: password.value });
         start();
-
-// Keep an installed app current: reload when a new version has been deployed.
-navigator.serviceWorker?.register("/sw.js", { scope: "/admin" });
-const updateButton = document.getElementById("update");
-updateButton.onclick = () => location.reload();
-let loadedVersion = null;
-let unsaved = false; // don't reload over something being typed
-view.addEventListener("input", () => (unsaved = true));
-view.addEventListener("click", (e) => { if (e.target.closest("button")) unsaved = false; });
-tabs.addEventListener("click", () => (unsaved = false));
-
-async function checkVersion() {
-  try {
-    const { version } = await api("/api/version");
-    loadedVersion ??= version;
-    if (version === loadedVersion) return;
-    if (unsaved) updateButton.hidden = false;
-    else location.reload();
-  } catch { /* offline: try again later */ }
-}
-checkVersion();
-setInterval(checkVersion, 60_000);
-document.addEventListener("visibilitychange", () => { if (!document.hidden) checkVersion(); });
       });
     },
   }, h("label", {}, "Password", password), h("button", { type: "submit", class: "primary" }, "Sign in")));
@@ -515,3 +597,28 @@ async function start() {
 tabs.append(...Object.keys(SCREENS).map((name) => h("button", { type: "button", class: "chip", onclick: () => open(name) }, name)));
 document.getElementById("logout").onclick = () => run(async () => { await send("POST", "/logout"); loginScreen(); });
 start();
+
+// Keep an installed app current: reload when a new version has been deployed.
+navigator.serviceWorker?.register("/sw.js", { scope: "/admin" });
+const updateButton = document.getElementById("update");
+updateButton.onclick = () => location.reload();
+let loadedVersion = null;
+let unsaved = false; // don't reload over something being typed
+view.addEventListener("input", () => (unsaved = true));
+view.addEventListener("click", (e) => { if (e.target.closest("button")) unsaved = false; });
+sheet.addEventListener("input", () => (unsaved = true));
+sheet.addEventListener("close", () => (unsaved = false));
+tabs.addEventListener("click", () => (unsaved = false));
+
+async function checkVersion() {
+  try {
+    const { version } = await api("/api/version");
+    loadedVersion ??= version;
+    if (version === loadedVersion) return;
+    if (unsaved) updateButton.hidden = false;
+    else location.reload();
+  } catch { /* offline: try again later */ }
+}
+checkVersion();
+setInterval(checkVersion, 60_000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) checkVersion(); });

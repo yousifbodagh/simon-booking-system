@@ -6,7 +6,7 @@ import { normalizePhone } from "./phone.ts";
 import { createBooking, parsePeople } from "./public.ts";
 import { blocksFor, parseWindows } from "./slots.ts";
 import { sendSms } from "./sms.ts";
-import { addDays, isDate, isValidTimeZone, localParts, zonedToUtc } from "./time.ts";
+import { addDays, isDate, isValidTimeZone, localParts, weekdayOf, zonedToUtc } from "./time.ts";
 
 // Flags are worked out from booking history, so correcting a status also corrects the flag.
 const FLAGS = `
@@ -46,7 +46,17 @@ async function listBookings(env: Env, url: URL) {
   const start = zonedToUtc(from, 0, s.timezone) ?? zonedToUtc(from, 60, s.timezone)!;
   const endDate = addDays(from, days);
   const end = zonedToUtc(endDate, 0, s.timezone) ?? zonedToUtc(endDate, 60, s.timezone)!;
-  return json({ from, timezone: s.timezone, bookings: await bookingsWhere(env, "b.start_at >= ? AND b.start_at < ?", start, end) });
+    // Opening hours per date, so the calendar can shade closed time.
+  const [weekly, special] = await env.DB.batch<any>([
+    env.DB.prepare("SELECT weekday, start_min, end_min FROM weekly_hours ORDER BY start_min"),
+    env.DB.prepare("SELECT date, windows FROM special_days WHERE date >= ? AND date < ?").bind(from, endDate),
+  ]);
+  const overrides = new Map<string, unknown>(special.results.map((r) => [r.date, JSON.parse(r.windows)]));
+  const hours = Object.fromEntries(Array.from({ length: days }, (_, i) => addDays(from, i)).map((date) => [
+    date,
+    overrides.get(date) ?? weekly.results.filter((w) => w.weekday === weekdayOf(date)).map((w) => [w.start_min, w.end_min]),
+  ]));
+  return json({ from, timezone: s.timezone, hours, bookings: await bookingsWhere(env, "b.start_at >= ? AND b.start_at < ?", start, end) });
 }
 
 async function setStatus(env: Env, id: number, req: Request) {

@@ -46,6 +46,11 @@ nav .chip.selected { background: #fff; color: var(--text); font-weight: 600; box
 .totals { display: flex; justify-content: space-around; text-align: center; }
 .totals div { display: flex; flex-direction: column; }
 .totals strong { font-size: 1.4rem; }
+.contacts { max-height: 45vh; overflow-y: auto; margin: .2rem 0 1rem; }
+.contact { display: grid; grid-template-columns: auto 1fr; gap: 0 .7rem; align-items: center; margin: 0; padding: .55rem .2rem; border-bottom: 1px solid var(--hairline); color: var(--text); font-size: 1rem; }
+.contact[hidden] { display: none; }
+.contact input { grid-row: span 2; width: 22px; height: 22px; accent-color: var(--accent); }
+.contact small { color: var(--muted); }
 .add { display: block; width: 100%; margin-bottom: 1rem; }
 .matches { display: flex; flex-wrap: wrap; gap: .4rem; margin: -.4rem 0 .9rem; }
 .matches:empty { display: none; }

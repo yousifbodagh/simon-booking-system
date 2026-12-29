@@ -4,7 +4,7 @@ import type { Env } from "./env.ts";
 import { HttpError, json, readJson, str } from "./http.ts";
 import { bookingText, POLICY } from "./messages.ts";
 import { normalizePhone } from "./phone.ts";
-import { blocksFor, openStarts, type Window } from "./slots.ts";
+import { blocksFor, nearFirst, openStarts, type Window } from "./slots.ts";
 import { sendSms } from "./sms.ts";
 import { addDays, isDate, localParts, weekdayOf } from "./time.ts";
 
@@ -57,7 +57,7 @@ async function availabilityFor(env: Env, s: Record<string, string>, durationMin:
   return dates.map((date) => {
     const windows = overrides.get(date) ??
       weekly.results.filter((w) => w.weekday === weekdayOf(date)).map((w): Window => [w.start_min, w.end_min]);
-    return { date, slots: openStarts({ date, tz, windows, durationMin, busy, earliest }) };
+    return { date, slots: nearFirst(openStarts({ date, tz, windows, durationMin, busy, earliest, stepMin: Number(s.slot_step_min) }), Number(s.slot_window_min)) };
   });
 }
 

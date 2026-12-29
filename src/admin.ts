@@ -17,7 +17,7 @@ async function bookingsWhere(env: Env, where: string, ...params: unknown[]) {
   const [bookings, people] = await env.DB.batch<any>([
     env.DB.prepare(
       `SELECT b.id, b.start_at, b.end_at, b.status, b.cancelled_by, b.late_cancel, b.contact_name, b.fee_cents, b.tip_cents,
-              c.id AS client_id, c.phone, c.email, c.notes, ${FLAGS}
+              c.id AS client_id, c.alias, c.phone, c.email, c.notes, ${FLAGS}
        FROM bookings b JOIN clients c ON c.id = b.client_id WHERE ${where} ORDER BY b.start_at`,
     ).bind(...params),
     env.DB.prepare(
@@ -106,8 +106,8 @@ async function addClient(env: Env, req: Request) {
   const body = await readJson(req);
   const c = contact(body);
   const row = await env.DB.prepare(
-    "INSERT INTO clients (phone, name, email, notes, created_at) VALUES (?, ?, NULLIF(?, ''), ?, ?) ON CONFLICT(phone) DO NOTHING RETURNING id",
-  ).bind(c.phone, c.name, c.email, str(body.notes, 4000, "Notes"), now()).first<{ id: number }>();
+    "INSERT INTO clients (phone, name, alias, email, notes, created_at) VALUES (?, ?, NULLIF(?, ''), NULLIF(?, ''), ?, ?) ON CONFLICT(phone) DO NOTHING RETURNING id",
+  ).bind(c.phone, c.name, str(body.alias, 60, "Alias"), c.email, str(body.notes, 4000, "Notes"), now()).first<{ id: number }>();
   if (!row) throw new HttpError(409, "A client with that number already exists");
   return json({ id: row.id });
 }
@@ -145,23 +145,52 @@ async function sendConfirmation(env: Env, id: number) {
 async function listClients(env: Env, url: URL) {
   const q = `%${(url.searchParams.get("q") ?? "").slice(0, 60).replace(/[%_\\]/g, "\\$&")}%`;
   const { results } = await env.DB.prepare(
-    `SELECT c.id, c.name, c.phone, c.email, c.notes, ${FLAGS} FROM clients c
-     WHERE c.name LIKE ?1 ESCAPE '\\' OR c.phone LIKE ?1 ESCAPE '\\' ORDER BY c.name LIMIT 200`,
+    `SELECT c.id, c.name, c.alias, c.phone, c.email, c.notes, ${FLAGS} FROM clients c
+     WHERE c.alias LIKE ?1 ESCAPE '\\' OR c.name LIKE ?1 ESCAPE '\\' OR c.phone LIKE ?1 ESCAPE '\\' ORDER BY COALESCE(c.alias, c.name) COLLATE NOCASE LIMIT 200`,
   ).bind(q).all();
   return json({ clients: results });
 }
 
 async function clientDetail(env: Env, id: number) {
-  const client = await env.DB.prepare(`SELECT c.id, c.name, c.phone, c.email, c.notes, ${FLAGS} FROM clients c WHERE c.id = ?`).bind(id).first();
+  const client = await env.DB.prepare(`SELECT c.id, c.name, c.alias, c.phone, c.email, c.notes, ${FLAGS} FROM clients c WHERE c.id = ?`).bind(id).first();
   if (!client) throw new HttpError(404, "Client not found");
   const s = await getSettings(env);
   return json({ client, timezone: s.timezone, bookings: await bookingsWhere(env, "b.client_id = ?", id) });
 }
 
-async function saveNotes(env: Env, id: number, req: Request) {
-  const notes = str((await readJson(req)).notes, 4000, "Notes");
-  await env.DB.prepare("UPDATE clients SET notes = ? WHERE id = ?").bind(notes, id).run();
+async function saveClient(env: Env, id: number, req: Request) {
+  const body = await readJson(req);
+  const notes = str(body.notes, 4000, "Notes");
+  await env.DB.prepare("UPDATE clients SET notes = ?, alias = NULLIF(?, '') WHERE id = ?")
+    .bind(notes, str(body.alias, 60, "Alias"), id).run();
   return json({ ok: true });
+}
+
+/** Phone contacts become clients; their contact name is stored as the private alias. */
+async function importContacts(env: Env, req: Request) {
+  const { contacts } = await readJson(req);
+  if (!Array.isArray(contacts) || contacts.length > 150) throw new HttpError(400, "Send up to 150 contacts at a time");
+  const byPhone = new Map<string, string>();
+  let skipped = 0;
+  for (const raw of contacts) {
+    const c = (raw ?? {}) as { name?: unknown; phone?: unknown };
+    const phone = normalizePhone(c.phone);
+    const alias = typeof c.name === "string" ? c.name.trim().slice(0, 60) : "";
+    if (phone && alias) byPhone.set(phone, alias);
+    else skipped++;
+  }
+  const rows = JSON.stringify([...byPhone].map(([phone, alias]) => ({ phone, alias })));
+  const { results } = await env.DB.prepare(
+    "SELECT alias FROM clients WHERE phone IN (SELECT json_extract(value, '$.phone') FROM json_each(?))",
+  ).bind(rows).all<{ alias: string | null }>();
+  // name stays empty until they book, so an alias can never end up in a text. Existing aliases are kept.
+  await env.DB.prepare(
+    `INSERT INTO clients (phone, name, alias, created_at)
+     SELECT json_extract(value, '$.phone'), '', json_extract(value, '$.alias'), ? FROM json_each(?) WHERE true
+     ON CONFLICT(phone) DO UPDATE SET alias = COALESCE(clients.alias, excluded.alias)`,
+  ).bind(now(), rows).run();
+  const kept = results.filter((r) => r.alias).length;
+  return json({ added: byPhone.size - results.length, updated: results.length - kept, kept, skipped });
 }
 
 async function getSetup(env: Env) {
@@ -251,10 +280,10 @@ async function saveSettings(env: Env, req: Request) {
     if (!isValidTimeZone(tz)) throw new HttpError(400, "Unknown time zone");
     updates.push(["timezone", tz]);
   }
-  for (const [key, min, max] of [["min_notice_min", 0, 10080], ["max_days_ahead", 1, 60]] as const) {
+  for (const [key, min, max] of [["min_notice_min", 0, 10080], ["max_days_ahead", 1, 60], ["slot_window_min", 0, 1440], ["slot_step_min", 5, 60]] as const) {
     if (!(key in body)) continue;
     const n = Number(body[key]);
-    if (!Number.isInteger(n) || n < min || n > max) throw new HttpError(400, `${key.replace(/_/g, " ")} must be ${min} to ${max}`);
+    if (!Number.isInteger(n) || n < min || n > max || (key === "slot_step_min" && n % 5)) throw new HttpError(400, `${key.replace(/_/g, " ")} must be ${min} to ${max}`);
     updates.push([key, String(n)]);
   }
   if (updates.length) {
@@ -274,9 +303,10 @@ export async function adminRoute(env: Env, req: Request, url: URL, ctx: Executio
   if ((n = id(/^POST \/bookings\/(\d+)\/confirmation$/)) !== null) return sendConfirmation(env, n);
   if (route === "POST /bookings") return addBooking(env, req, ctx);
   if (route === "POST /clients") return addClient(env, req);
+  if (route === "POST /clients/import") return importContacts(env, req);
   if (route === "GET /clients") return listClients(env, url);
   if ((n = id(/^GET \/clients\/(\d+)$/)) !== null) return clientDetail(env, n);
-  if ((n = id(/^PUT \/clients\/(\d+)\/notes$/)) !== null) return saveNotes(env, n, req);
+  if ((n = id(/^PUT \/clients\/(\d+)$/)) !== null) return saveClient(env, n, req);
   if (route === "GET /setup") return getSetup(env);
   if (route === "PUT /weekly") return saveWeekly(env, req);
   if (route === "PUT /special-days") return saveSpecialDay(env, req);

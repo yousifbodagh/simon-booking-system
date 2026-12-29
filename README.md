@@ -7,11 +7,11 @@ Online booking for an at-home barber. One Cloudflare Worker, a D1 database, Twil
 
 ## What it does
 
-**Customers** (no account): pick one or more people and services, choose a time in 5-minute steps,
+**Customers** (no account): pick one or more people and services, choose a start time in 5-minute steps (adjustable in Settings),
 give name and mobile (email optional), accept the 24-hour cancellation policy, and confirm with a
 texted 6-digit code. They get a confirmation text and reminders 24 hours and 1 hour before.
 
-**Simon:** add clients and book appointments himself (any time that doesn't overlap, with or without a confirmation text), weekly hours (with breaks), special days, services and prices, notices, appointments
+**Simon:** private aliases for clients, import of phone contacts, add clients and book appointments himself (any time that doesn't overlap, with or without a confirmation text), weekly hours (with breaks), special days, services and prices, notices, appointments
 (completed / no show / cancelled), the service fee and tip for each visit with totals, client notes, automatic no-show and cancellation flags, and the
 public intersection and city. The full address is private and only goes into texts if he ticks the box.
 
@@ -67,6 +67,11 @@ If something is half-typed, it shows an **Update available** button instead of r
 It needs a connection and stores no client data on the phone.
 
 ## Good to know
+
+- Customers see start times only within 90 minutes of each day's first opening, so days fill from the
+  front. Change or switch off (0) under Settings → Booking rules. Simon's own bookings aren't limited.
+- Aliases are only ever shown in the admin, never on the booking page or in texts.
+- Importing: export contacts as `.vcf` (iPhone) or Google CSV, then Admin → Clients → Import contacts.
 
 - Only Canadian and US (+1) numbers are accepted.
 - Customers can't cancel online; they contact Simon, who marks it in the admin.

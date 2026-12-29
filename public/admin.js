@@ -1,3 +1,4 @@
+import { parseContacts } from "/contacts.js";
 import { api, calendarDate, day, h, money, phone, render, time } from "/common.js";
 
 const view = document.getElementById("view");
@@ -39,6 +40,10 @@ async function run(action, success) {
 const send = (method, path, body) => api(`/api/admin${path}`, { method, body: body ?? {} });
 const get = (path) => api(`/api/admin${path}`);
 const button = (label, onclick, cls = "ghost small") => h("button", { type: "button", class: cls, onclick }, label);
+
+// Simon sees his alias; the name they booked with sits beside it when different.
+const shownName = (c, name = c.name) => c.alias || name;
+const bookedAs = (c, name = c.name) => c.alias && name && c.alias !== name && h("span", { class: "muted" }, ` (${name})`);
 
 const flags = (c) => [
   c.no_shows > 0 && h("span", { class: "badge flag" }, `⚑ ${c.no_shows} no-show${c.no_shows > 1 ? "s" : ""}`),
@@ -84,7 +89,7 @@ function bookingCard(b, tz, reload, { showDate = false, showClient = true } = {}
         label && h("span", { class: `badge ${b.status === "completed" ? "completed" : "flag"}` }, label),
         b.late_cancel ? h("span", { class: "badge flag" }, "Less than 24h notice") : null)),
     showClient && h("p", {},
-      button(b.contact_name, () => clientScreen(b.client_id), "link"), " ",
+      button(shownName(b, b.contact_name), () => clientScreen(b.client_id), "link"), bookedAs(b, b.contact_name), " ",
       h("a", { href: `tel:${b.phone}` }, phone(b.phone)), b.email ? ` · ${b.email}` : "", flags(b)),
     b.people.map((p) => h("p", {}, `${p.name} — ${p.services.join(" + ")} (${p.duration} min)`)),
     showClient && b.notes && h("p", { class: "note" }, b.notes),
@@ -106,14 +111,16 @@ function bookingCard(b, tz, reload, { showDate = false, showClient = true } = {}
 async function newAppointmentScreen(client) {
   const { services, settings } = await get("/setup");
   const bookable = services.filter((s) => s.active);
-  const name = h("input", { maxLength: 60, value: client?.name ?? "" });
+  // The name goes in their texts, so never prefill a whole alias: suggest its first word.
+  const realName = (c) => c.name || c.alias?.split(" ")[0] || "";
+  const name = h("input", { maxLength: 60, value: client ? realName(client) : "" });
   const number = h("input", { type: "tel", value: client ? phone(client.phone) : "", placeholder: "(905) 555-0123" });
   const matches = h("div", { class: "matches" });
   name.oninput = () => run(async () => {
     const q = name.value.trim();
     const { clients } = q.length > 1 ? await get(`/clients?q=${encodeURIComponent(q)}`) : { clients: [] };
-    render(matches, clients.slice(0, 4).map((c) => button(`${c.name} · ${phone(c.phone)}`, () => {
-      name.value = c.name;
+    render(matches, clients.slice(0, 4).map((c) => button(`${shownName(c)} · ${phone(c.phone)}`, () => {
+      name.value = realName(c);
       number.value = phone(c.phone);
       render(matches);
     })));
@@ -164,6 +171,7 @@ async function newAppointmentScreen(client) {
 function newClientScreen() {
   const name = h("input", { maxLength: 60 });
   const number = h("input", { type: "tel", placeholder: "(905) 555-0123" });
+  const alias = h("input", { maxLength: 60, placeholder: "e.g. Michael Zero Fades" });
   const email = h("input", { type: "email", maxLength: 120 });
   const notes = h("textarea", { rows: 4, maxLength: 4000 });
   render(view,
@@ -171,11 +179,12 @@ function newClientScreen() {
     h("div", { class: "item" },
       h("h2", {}, "New client"),
       h("label", {}, "Name", name),
+      h("label", {}, "Alias (optional, only you see it)", alias),
       h("label", {}, "Mobile number", number),
       h("label", {}, "Email (optional)", email),
       h("label", {}, "Private notes (optional)", notes),
       h("div", { class: "actions" }, button("Add client", () => run(async () => {
-        const { id } = await send("POST", "/clients", { name: name.value, phone: number.value, email: email.value, notes: notes.value });
+        const { id } = await send("POST", "/clients", { name: name.value, alias: alias.value, phone: number.value, email: email.value, notes: notes.value });
         await clientScreen(id);
       }, "Client added."), "primary"))));
 }
@@ -261,16 +270,16 @@ async function availabilityScreen() {
 }
 
 async function clientsScreen(query = "") {
-  const search = h("input", { type: "search", value: query, placeholder: "Name or phone digits" });
+  const search = h("input", { type: "search", value: query, placeholder: "Alias, name or phone digits" });
   const results = h("div");
   const load = async () => {
     const { clients } = await get(`/clients?q=${encodeURIComponent(search.value.trim())}`);
     render(results, ...(clients.length ? clients.map((c) => h("article", { class: "item" },
-      button(c.name, () => clientScreen(c.id), "link"), ` ${phone(c.phone)}`, flags(c),
+      button(shownName(c), () => clientScreen(c.id), "link"), bookedAs(c), ` ${phone(c.phone)}`, flags(c),
       c.notes && h("p", { class: "note" }, c.notes))) : [h("p", { class: "muted" }, "No clients found.")]));
   };
   search.oninput = () => run(load);
-  render(view, button("+ Add client", newClientScreen, "primary add"), h("label", {}, "Find a client", search), results);
+  render(view, button("+ Add client", newClientScreen, "primary add"), button("Import contacts", importScreen, "wide add"), h("label", {}, "Find a client", search), results);
   await load();
 }
 
@@ -278,18 +287,72 @@ async function clientScreen(id) {
   await run(async () => {
     const { client, bookings, timezone } = await get(`/clients/${id}`);
     const notes = h("textarea", { rows: 5, maxLength: 4000, value: client.notes });
+    const alias = h("input", { maxLength: 60, value: client.alias ?? "", placeholder: "e.g. Michael Zero Fades" });
     render(view, 
       button("‹ All clients", () => run(() => clientsScreen())),
-      h("h2", {}, client.name, flags(client)),
+      h("h2", {}, shownName(client), bookedAs(client), flags(client)),
       h("p", {}, h("a", { href: `tel:${client.phone}` }, phone(client.phone)), client.email ? ` · ${client.email}` : ""),
       button("+ Book appointment", () => run(() => newAppointmentScreen(client)), "primary add"),
+      h("label", {}, "Alias (only you see it)", alias),
       h("label", {}, "Private notes", notes),
-      button("Save notes", () => run(() => send("PUT", `/clients/${id}/notes`, { notes: notes.value }), "Notes saved."), "primary"),
+      button("Save", () => run(async () => {
+        await send("PUT", `/clients/${id}`, { notes: notes.value, alias: alias.value });
+        await clientScreen(id);
+      }, "Saved."), "primary"),
       h("h3", {}, "History"),
       earnings(bookings),
       ...[...bookings].reverse().map((b) => bookingCard(b, timezone, () => clientScreen(id), { showDate: true, showClient: false })),
     );
   });
+}
+
+function importScreen() {
+  const file = h("input", { type: "file", accept: ".vcf,.csv,text/vcard,text/csv" });
+  const results = h("div");
+  file.onchange = () => run(async () => {
+    if (!file.files[0]) return;
+    const { contacts, skipped } = parseContacts(await file.files[0].text());
+    if (!contacts.length) return render(results, h("p", {}, "No contacts with a Canadian or US number were found in that file."));
+    const boxes = contacts.map(() => h("input", { type: "checkbox", checked: true }));
+    const rows = contacts.map((c, i) => h("label", { class: "contact" }, boxes[i], h("span", {}, c.name), h("small", {}, phone(`+1${c.phone}`))));
+    const submit = button("", () => run(async () => {
+      const chosen = contacts.filter((_, i) => boxes[i].checked);
+      const total = { added: 0, updated: 0, kept: 0, skipped: 0 };
+      submit.disabled = true;
+      for (let i = 0; i < chosen.length; i += 150) {
+        const res = await send("POST", "/clients/import", { contacts: chosen.slice(i, i + 150) });
+        for (const key in total) total[key] += res[key];
+      }
+      await clientsScreen();
+      notify("saved", `${total.added} added, ${total.updated} got an alias, ${total.kept} already had one.`);
+    }), "primary add");
+    const count = () => {
+      const n = boxes.filter((b) => b.checked).length;
+      submit.textContent = `Import ${n} contact${n === 1 ? "" : "s"}`;
+      submit.disabled = !n;
+    };
+    boxes.forEach((b) => (b.onchange = count));
+    const setAll = (value) => { boxes.forEach((b, i) => { if (!rows[i].hidden) b.checked = value; }); count(); };
+    const filter = h("input", { type: "search", placeholder: "Search this list", oninput: (e) => {
+      const q = e.target.value.toLowerCase();
+      contacts.forEach((c, i) => (rows[i].hidden = !(c.name.toLowerCase().includes(q) || c.phone.includes(q))));
+    } });
+    count();
+    render(results,
+      h("p", {}, `${contacts.length} contacts found.`, skipped ? ` ${skipped} without a usable number were left out.` : ""),
+      h("div", { class: "row" }, button("Select all", () => setAll(true)), button("Select none", () => setAll(false))),
+      filter,
+      h("div", { class: "contacts" }, rows),
+      submit);
+  });
+  render(view,
+    button("‹ All clients", () => run(() => clientsScreen())),
+    h("div", { class: "item" },
+      h("h2", {}, "Import contacts"),
+      h("p", { class: "muted" }, "iPhone: Contacts → Lists → press and hold a list → Export, then save to Files. Google Contacts: Export → Google CSV."),
+      h("p", { class: "muted" }, "Contact names are saved as your private aliases. Untick anyone who isn't a client."),
+      h("label", {}, "Contacts file (.vcf or .csv)", file),
+      results));
 }
 
 async function noticesScreen() {
@@ -358,6 +421,9 @@ async function settingsScreen() {
       h("h2", {}, "Booking rules"),
       field("min_notice_min", "Minimum notice (minutes)", { type: "number", min: 0, step: 5 }),
       field("max_days_ahead", "How many days ahead people can book (max 60)", { type: "number", min: 1, max: 60 }),
+      h("label", {}, "Time between start times", (inputs.slot_step_min = h("select", {},
+        [5, 10, 15, 20, 30, 60].map((n) => h("option", { value: n, selected: String(n) === settings.slot_step_min }, `${n} minutes`))))),
+      field("slot_window_min", "Offer times up to this many minutes after the day's first opening (0 = all day)", { type: "number", min: 0, step: 5 }),
       h("label", {}, "Time zone", (inputs.timezone = h("select", {},
         TIMEZONES.map(([value, label]) => h("option", { value, selected: value === settings.timezone }, label)))))),
     h("div", { class: "actions" }, button("Save settings", () => run(async () => {

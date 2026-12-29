@@ -38,6 +38,7 @@ const { days } = await ok("GET", "/api/availability?duration=45");
 const day = days.at(-3);
 const startAt = day.slots[0];
 assert.equal(day.slots[1] - startAt, 300, "5-minute intervals");
+assert.equal(day.slots.at(-1) - startAt, 90 * 60, "only near the first opening");
 
 const people = [{ name: "Sam", serviceIds: [1] }, { name: "Alex", serviceIds: [2] }];
 const lastCode = async () => (await ok("GET", "/api/admin/messages")).messages.find((m) => m.kind === "code").detail.match(/\d{6}/)[0];
@@ -60,7 +61,7 @@ let [booking] = await bookings();
 assert.equal(booking.people.length, 2);
 assert.equal(booking.end_at - booking.start_at, 45 * 60);
 
-await ok("PUT", `/api/admin/clients/${booking.client_id}/notes`, { notes: "Likes a low fade" });
+await ok("PUT", `/api/admin/clients/${booking.client_id}`, { notes: "Likes a low fade", alias: "Sam Zero Fades" });
 await ok("POST", `/api/admin/bookings/${booking.id}/status`, { status: "no_show" });
 [booking] = await bookings();
 assert.equal(booking.no_shows, 1);
@@ -106,5 +107,17 @@ assert.equal(await confirmations(), before, "no text when switched off");
 const pat = (await bookings()).find((b) => b.contact_name === "Pat");
 await ok("POST", `/api/admin/bookings/${pat.id}/confirmation`);
 assert.equal(await confirmations(), before + 1);
+
+// Imported contacts get aliases, keep existing ones, and the alias is never texted.
+const imported = await ok("POST", "/api/admin/clients/import", { contacts: [
+  { name: "Michael Zero Fades", phone: "9055550188" }, { name: "Other name", phone: "9055550100" }, { name: "Bad", phone: "123" },
+] });
+assert.deepEqual(imported, { added: 1, updated: 0, kept: 1, skipped: 1 });
+const found = (await ok("GET", "/api/admin/clients?q=zero")).clients;
+assert.deepEqual(found.map((c) => c.alias).sort(), ["Michael Zero Fades", "Sam Zero Fades"]);
+await ok("POST", "/api/admin/bookings", { name: "Michael", phone: "9055550188", date: day.date, startMin: 22 * 60, people: [{ name: "Michael", serviceIds: [1] }], sendText: true });
+const texts = (await ok("GET", "/api/admin/messages")).messages;
+assert.ok(!texts.some((m) => m.detail.includes("Zero Fades")), "alias leaked into a text");
+assert.ok((await bookings()).some((b) => b.alias === "Michael Zero Fades" && b.contact_name === "Michael"));
 
 console.log("End-to-end checks passed");

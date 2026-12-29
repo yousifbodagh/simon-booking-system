@@ -35,6 +35,7 @@ CREATE TABLE clients (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   phone TEXT NOT NULL UNIQUE,
   name TEXT NOT NULL,
+  alias TEXT, -- Simon's private name for them; never shown or texted to the client
   email TEXT,
   notes TEXT NOT NULL DEFAULT '',
   created_at INTEGER NOT NULL
@@ -112,7 +113,9 @@ INSERT INTO settings (key, value) VALUES
   ('contact_text', ''),
   ('timezone', 'America/Toronto'),
   ('min_notice_min', '60'),
-  ('max_days_ahead', '30');
+  ('max_days_ahead', '30'),
+  ('slot_window_min', '90'),
+  ('slot_step_min', '5');
 
 INSERT INTO services (name, duration_min) VALUES
   ('Haircut', 30), ('Beard trim', 15), ('Haircut + beard', 45), ('Kids cut', 25);

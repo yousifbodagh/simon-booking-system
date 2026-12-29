@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { bookingText } from "../src/messages.ts";
 import { normalizePhone } from "../src/phone.ts";
-import { openStarts, parseWindows } from "../src/slots.ts";
+import { nearFirst, openStarts, parseWindows } from "../src/slots.ts";
 import { localParts, zonedToUtc } from "../src/time.ts";
 
 const tz = "America/Toronto";
@@ -41,4 +41,28 @@ test("adds the address only when switched on", () => {
   const start = zonedToUtc("2027-01-15", 870, tz)!;
   assert.match(bookingText("confirmation", settings, start, people), /Fri, Jan 15 at 2:30 PM[\s\S]*1 Secret St[\s\S]*24 hours/);
   assert.doesNotMatch(bookingText("reminder_24h", settings, start, people), /Secret/);
+});
+
+test("offers only times near the first opening", () => {
+  const starts = [0, 30, 90, 95, 400].map((m) => m * 60);
+  assert.deepEqual(nearFirst(starts, 90), [0, 30, 90].map((m) => m * 60));
+  assert.deepEqual(nearFirst(starts, 0), starts);
+  assert.deepEqual(nearFirst([], 90), []);
+});
+
+test("reads phone and Google contact exports", async () => {
+  // @ts-ignore plain browser module
+  const { parseContacts } = await import("../public/contacts.js");
+  const vcf = "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Michael Zero Fades\r\nTEL;type=HOME:905-555-0001\r\nitem1.TEL;type=CELL:+1 (905) 555-0002\r\nEND:VCARD\r\n"
+    + "BEGIN:VCARD\r\nVERSION:2.1\r\nN;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:;Ren=C3=A9\r\nTEL;CELL:9055550003\r\nEND:VCARD\r\n"
+    + "BEGIN:VCARD\r\nFN:Overseas\r\nTEL:+44 20 7946 0958\r\nEND:VCARD\r\n";
+  assert.deepEqual(parseContacts(vcf), { contacts: [{ name: "Michael Zero Fades", phone: "9055550002" }, { name: "René", phone: "9055550003" }], skipped: 1 });
+  const csv = 'First Name,Last Name,Phone 1 - Label,Phone 1 - Value\n"Sam, the",Barber,Mobile,(905) 555-0004 ::: 905-555-0005\n';
+  assert.deepEqual(parseContacts(csv).contacts, [{ name: "Sam, the Barber", phone: "9055550004" }]);
+});
+
+test("spaces start times by the chosen step", () => {
+  const at = (m: number) => zonedToUtc("2027-01-15", m, tz)!;
+  const starts = openStarts({ date: "2027-01-15", tz, windows: [[600, 660]], durationMin: 30, busy: new Set(), earliest: 0, stepMin: 10 });
+  assert.deepEqual(starts, [600, 610, 620, 630].map(at));
 });

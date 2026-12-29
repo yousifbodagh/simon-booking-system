@@ -9,22 +9,27 @@ export function blocksFor(startAt: number, durationMin: number): number[] {
 
 /** Bookable start times (UTC seconds) on one date. */
 export function openStarts(opts: {
-  date: string; tz: string; windows: Window[]; durationMin: number; busy: Set<number>; earliest: number;
+  date: string; tz: string; windows: Window[]; durationMin: number; busy: Set<number>; earliest: number; stepMin?: number;
 }): number[] {
-  const { date, tz, windows, durationMin, busy, earliest } = opts;
+  const { date, tz, windows, durationMin, busy, earliest, stepMin = 5 } = opts;
   const out = new Set<number>();
   for (const [from, to] of windows) {
     // Time zone conversion is costly, so only convert per slot if a DST change falls inside the window.
     const a = zonedToUtc(date, from, tz);
     const b = zonedToUtc(date, to, tz);
     const uniform = a !== null && b !== null && b - a === (to - from) * 60;
-    for (let m = from; m + durationMin <= to; m += 5) {
+    for (let m = from; m + durationMin <= to; m += stepMin) {
       const start = uniform ? a! + (m - from) * 60 : zonedToUtc(date, m, tz);
       if (start === null || start < earliest) continue;
       if (blocksFor(start, durationMin).every((s) => !busy.has(s))) out.add(start);
     }
   }
   return [...out].sort((x, y) => x - y);
+}
+
+/** Keeps only starts close to the day's first opening, so an empty day fills from the front. 0 = no limit. */
+export function nearFirst(starts: number[], windowMin: number): number[] {
+  return windowMin > 0 ? starts.filter((s) => s <= starts[0] + windowMin * 60) : starts;
 }
 
 /** Validates admin-entered windows: 5-minute steps, in order, no overlap. */

@@ -77,6 +77,7 @@ It needs a connection and stores no client data on the phone.
 - Customers can't cancel online; they contact Simon, who marks it in the admin.
 - A time is reserved when the code is confirmed, not before.
 - Reminders only go out between 8 AM and 9 PM (shop time). A 1-hour reminder that would fall outside that is skipped; a day-before one moves to that morning or evening.
+- Moving or cancelling an appointment from the admin can text the client what changed (on by default). Moved appointments get fresh reminders.
 - Changing hours or adding special hours does not move or cancel existing appointments.
 - Code texts are limited per phone, per IP and per day (150) to protect the Twilio bill.
 - "Client cancelled" flags the client; "I cancelled" does not, and does not text them.

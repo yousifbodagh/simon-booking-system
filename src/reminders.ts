@@ -38,15 +38,15 @@ export async function sendDueReminders(env: Env, t = now()) {
   for (const { kind, col, lead, cutoff } of REMINDERS) {
     // Look a few hours past the lead time: an evening send goes out before the reminder is strictly due.
     const { results: upcoming } = await env.DB.prepare(
-      `SELECT b.id, b.start_at, b.created_at, c.phone FROM bookings b JOIN clients c ON c.id = b.client_id
+      `SELECT b.id, b.start_at, COALESCE(b.moved_at, b.created_at) AS set_at, c.phone FROM bookings b JOIN clients c ON c.id = b.client_id
        WHERE b.status = 'booked' AND b.${col}_at IS NULL AND b.${col}_tries < 3
          AND b.start_at <= ?1 AND b.start_at > ?2
        ORDER BY b.start_at`,
-    ).bind(t + lead + 4 * 3600, t + cutoff).all<{ id: number; start_at: number; created_at: number; phone: string }>();
+    ).bind(t + lead + 4 * 3600, t + cutoff).all<{ id: number; start_at: number; set_at: number; phone: string }>();
     const results = upcoming.filter((b) => {
       const sendAt = reminderSendAt(kind, b.start_at, settings.timezone);
-      // Bookings made inside the reminder period are skipped: the confirmation just went out.
-      return sendAt !== null && sendAt <= t && b.created_at <= Math.min(sendAt, b.start_at - lead);
+      // Skipped if booked or moved inside the reminder period: the client has just been told the time.
+      return sendAt !== null && sendAt <= t && b.set_at <= Math.min(sendAt, b.start_at - lead);
     }).slice(0, 10);
 
     for (const b of results) {

@@ -128,6 +128,7 @@ form.card .primary { width: 100%; }
 .count { display: none; }
 
 details summary { cursor: pointer; color: var(--muted); font-weight: 500; margin: .5rem 0 .8rem; }
+dialog.sheet.ask { padding-top: 1.2rem; }
 .sheet { width: min(94vw, 480px); max-height: 88vh; overflow: auto; padding: 3.2rem 1rem 1rem; text-align: left; }
 .sheet .item { background: none; border: 0; box-shadow: none; padding: 0; margin: 0; -webkit-backdrop-filter: none; backdrop-filter: none; }
 .close { position: absolute; top: .8rem; right: .8rem; width: 34px; height: 34px; padding: 0; }
@@ -164,6 +165,10 @@ details summary { cursor: pointer; color: var(--muted); font-weight: 500; margin
 .status > button { min-height: 40px; padding: .4rem .3rem; font-size: .85rem; line-height: 1.2; background: transparent; box-shadow: inset 0 0 0 1px var(--hairline); color: var(--danger); }
 .link.quiet { align-self: center; font-size: .9rem; }
 .link.danger { color: var(--danger); font-size: .9rem; }
+
+.ask h2 { margin-top: 0; }
+.ask .actions { justify-content: space-between; }
+.primary.danger { background: var(--danger); box-shadow: none; }
 
 /* Grouped lists */
 .list { background: var(--glass-strong); border: 1px solid var(--edge); border-radius: 18px; box-shadow: var(--shadow); overflow: hidden; }

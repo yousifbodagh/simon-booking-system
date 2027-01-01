@@ -133,3 +133,32 @@ const mike = (await ok("GET", "/api/admin/clients?q=" + encodeURIComponent("(905
 assert.deepEqual(mike.map((c) => [c.name, c.alias]), [["Mike", "Michael Zero Fades"]]);
 
 console.log("End-to-end checks passed");
+
+// Moving and cancelling an appointment, with and without telling the client.
+{
+  const day = new Date(Date.now() + 20 * 86400000).toISOString().slice(0, 10);
+  const mover = { name: "Mo Mover", phone: "9055550190", date: day, startMin: 600, people: [{ name: "Mo Mover", serviceIds: [1] }] };
+  await ok("POST", "/api/admin/bookings", mover);
+  await ok("POST", "/api/admin/bookings", { ...mover, name: "Other", phone: "9055550191", startMin: 720, people: [{ name: "Other", serviceIds: [1] }] });
+  const find = async () => (await ok("GET", `/api/admin/bookings?from=${day}&days=1`)).bookings.find((b) => b.contact_name === "Mo Mover");
+  const texts = async () => (await ok("GET", "/api/admin/messages")).messages.filter((m) => m.phone === "+19055550190");
+  const before = await find();
+  const url = `/api/admin/bookings/${before.id}`;
+  assert.equal((await call("POST", `${url}/reschedule`, { date: day, startMin: 720, sendText: true })).status, 409, "can't move onto another");
+  assert.equal((await find()).start_at, before.start_at, "a refused move changes nothing");
+  assert.equal((await texts()).length, 0);
+  // Overlapping only itself is fine.
+  assert.equal((await ok("POST", `${url}/reschedule`, { date: day, startMin: 615, sendText: true })).texted, true);
+  assert.equal((await find()).start_at, before.start_at + 900);
+  assert.match((await texts())[0].detail, /^Hi Mo! .*has moved from .* at 10:00 AM to .* at 10:15 AM\./);
+  await ok("POST", "/api/admin/bookings", { ...mover, name: "Fill", phone: "9055550192", startMin: 585, people: [{ name: "Fill", serviceIds: [2] }] }); // old time is free again
+  assert.equal((await ok("POST", `${url}/reschedule`, { date: day, startMin: 900, sendText: false })).texted, null);
+  assert.equal((await texts()).length, 1);
+  assert.equal((await ok("POST", `${url}/status`, { status: "cancelled", cancelledBy: "barber", sendText: true })).texted, true);
+  assert.match((await texts())[0].detail, /So sorry, .* had to cancel your appointment/);
+  assert.equal((await ok("POST", `${url}/status`, { status: "booked", sendText: true })).texted, true);
+  assert.match((await texts())[0].detail, /is back on/);
+  assert.equal((await ok("POST", `${url}/status`, { status: "cancelled", cancelledBy: "client", sendText: false })).texted, null);
+  assert.equal((await texts()).length, 3);
+  console.log("Reschedule and cancellation texts passed");
+}

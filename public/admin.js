@@ -19,7 +19,7 @@ const toMinutes = (clock) => (clock ? Number(clock.slice(0, 2)) * 60 + Number(cl
 
 function notify(id, message) {
   // Messages go inside the appointment sheet when it's open, since it covers the page.
-  const scope = document.querySelector("dialog[open]") ?? document;
+  const scope = [...document.querySelectorAll("dialog[open]")].at(-1) ?? document;
   for (const other of ["error", "saved"]) for (const el of document.querySelectorAll(`.${other}`)) el.hidden = true;
   if (!message) return;
   const el = scope.querySelector(`.${id}`);
@@ -81,11 +81,25 @@ const initials = (name) => name.trim().split(/\s+/).slice(0, 2).map((w) => w[0] 
 const avatar = (name) => h("span", { class: "avatar", "aria-hidden": "true" }, initials(name) || "?");
 
 function bookingCard(b, tz, reload, { showDate = false, showClient = true } = {}) {
-  const set = (status, cancelledBy, question) => () => {
+  const set = (status, question) => () => {
     if (question && !confirm(question)) return;
     run(async () => {
-      await send("POST", `/bookings/${b.id}/status`, { status, cancelledBy });
+      await send("POST", `/bookings/${b.id}/status`, { status });
       await reload();
+    });
+  };
+  const when = `${day(b.start_at, tz)} at ${time(b.start_at, tz)}`;
+  // Cancelling, and putting a cancelled one back, can text the client.
+  const change = (status, cancelledBy, heading, detail, confirmLabel, textLabel) => () => {
+    const sendText = h("input", { type: "checkbox", checked: true });
+    const canText = b.end_at * 1000 > Date.now();
+    ask(heading, [
+      h("p", {}, `${b.contact_name}, ${when}.${detail}`),
+      canText && h("label", { class: "check" }, sendText, textLabel),
+    ], confirmLabel, status === "cancelled" ? "primary danger" : "primary", async () => {
+      const { texted } = await send("POST", `/bookings/${b.id}/status`, { status, cancelledBy, sendText: canText && sendText.checked });
+      await reload();
+      return outcome(status === "cancelled" ? "Appointment cancelled." : "Appointment restored.", texted);
     });
   };
   const status = { booked: "Booked", completed: "Completed", no_show: "No show", cancelled: b.cancelled_by === "barber" ? "Cancelled by you" : "Cancelled by client" }[b.status];
@@ -115,15 +129,64 @@ function bookingCard(b, tz, reload, { showDate = false, showClient = true } = {}
     (b.status !== "cancelled" || b.fee_cents != null || b.tip_cents != null) && paymentRow(b, reload),
     b.status === "booked" ? h("div", { class: "decide" },
       button("✓ Mark completed", set("completed"), "primary done"),
+      button("🗓 Change day or time", () => rescheduleDialog(b, tz, reload), "ghost done"),
       h("div", { class: "status" },
-        button("No show", set("no_show", null, `Mark ${b.contact_name} as a no-show?`)),
-        button("Client cancelled", set("cancelled", "client", `Cancel for ${b.contact_name}? This flags them.`)),
-        button("I cancelled", set("cancelled", "barber", `Cancel this appointment? ${b.contact_name} is NOT texted automatically.`))),
+        button("No show", set("no_show", `Mark ${b.contact_name} as a no-show?`)),
+        button("Client cancelled", change("cancelled", "client", "Client cancelled?", " This flags them.", "Cancel appointment", "Text them that it's cancelled")),
+        button("I cancelled", change("cancelled", "barber", "Cancel this appointment?", "", "Cancel appointment", "Text them that it's cancelled"))),
       upcoming && button("Text confirmation", () => {
         if (confirm(`Text a confirmation to ${b.contact_name}?`)) run(() => send("POST", `/bookings/${b.id}/confirmation`), "Confirmation sent.");
       }, "link quiet"))
-      : h("div", { class: "decide" }, button("Undo — back to booked", set("booked"), "link quiet")),
+      : h("div", { class: "decide" }, button("Undo — back to booked", b.status === "cancelled"
+        ? change("booked", null, "Restore this appointment?", "", "Restore appointment", "Text them it's back on")
+        : set("booked"), "link quiet")),
   );
+}
+
+// A small form over whatever is open, for changes that can text the client.
+const prompt_ = h("dialog", { class: "sheet ask" });
+
+function ask(heading, fields, confirmLabel, confirmClass, action) {
+  const submit = button(confirmLabel, () => run(async () => {
+    submit.disabled = true;
+    try {
+      const message = await action();
+      prompt_.close();
+      notify("saved", message);
+    } finally {
+      submit.disabled = false;
+    }
+  }), confirmClass);
+  render(prompt_,
+    h("p", { class: "error", role: "alert", hidden: true }),
+    h("h2", {}, heading),
+    ...fields,
+    h("div", { class: "actions" }, button("Back", () => prompt_.close()), submit));
+  document.body.append(prompt_); // last in the page, so messages show here while it's open
+  prompt_.showModal();
+}
+
+const outcome = (done, texted) =>
+  texted === true ? `${done} The client has been texted.`
+    : texted === false ? `${done} The text could NOT be sent — check the Texts tab.`
+    : `${done} No text was sent.`;
+
+function rescheduleDialog(b, tz, reload) {
+  const { date, minutes } = placer(tz)(b.start_at);
+  const newDate = h("input", { type: "date", value: date });
+  const newTime = h("input", { type: "time", step: 300, value: toClock(minutes) });
+  const sendText = h("input", { type: "checkbox", checked: true });
+  ask("Change day or time", [
+    h("p", {}, `${b.contact_name}, now ${day(b.start_at, tz)} at ${time(b.start_at, tz)}.`),
+    h("div", { class: "row" }, h("label", {}, "New date", newDate), h("label", {}, "New time", newTime)),
+    h("label", { class: "check" }, sendText, "Text them the new time"),
+  ], "Save new time", "primary", async () => {
+    if (!newDate.value || !newTime.value) throw new Error("Pick a date and a time.");
+    const { texted } = await send("POST", `/bookings/${b.id}/reschedule`, { date: newDate.value, startMin: toMinutes(newTime.value), sendText: sendText.checked });
+    calDate = newDate.value; // follow the appointment to its new day
+    await reload();
+    return outcome("Appointment moved.", texted);
+  });
 }
 
 /** Search box over all clients, by alias, name or number. */
@@ -567,6 +630,7 @@ function signedIn(value) {
 
 function loginScreen() {
   signedIn(false);
+  prompt_.close();
   sheet.close();
   document.body.classList.remove("wide-page");
   const password = h("input", { type: "password", autocomplete: "current-password", required: true });
@@ -608,6 +672,8 @@ view.addEventListener("input", () => (unsaved = true));
 view.addEventListener("click", (e) => { if (e.target.closest("button")) unsaved = false; });
 sheet.addEventListener("input", () => (unsaved = true));
 sheet.addEventListener("close", () => (unsaved = false));
+prompt_.addEventListener("input", () => (unsaved = true));
+prompt_.addEventListener("close", () => (unsaved = false));
 tabs.addEventListener("click", () => (unsaved = false));
 
 async function checkVersion() {

@@ -37,8 +37,9 @@ function show(step, ...content) {
       // Earlier steps can be tapped until the booking is made.
       i < step && step < 4 ? h("button", { type: "button", class: "step", onclick: () => goBackTo(i) }, label) : label)),
   );
+  // One Back button, always in the same place at the top, saying where it goes.
   render(view,
-    step > 0 && step < 4 && h("button", { type: "button", class: "link back", onclick: () => goBackTo(0) }, "‹ Add services or people"),
+    step > 0 && step < 4 && h("button", { type: "button", class: "ghost back", onclick: () => goBackTo(step - 1) }, `‹ Back to ${STEPS[step - 1].toLowerCase()}`),
     ...content);
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
@@ -186,9 +187,7 @@ function detailsStep() {
       field("phone", "Mobile number", { required: true, type: "tel", inputMode: "tel", autocomplete: "tel", placeholder: "(905) 555-0123" }),
       field("email", "Email (optional)", { type: "email", maxLength: 120, autocomplete: "email" }),
       h("p", { class: "muted" }, "We'll text a code to confirm it's you, then send your confirmation and reminders to this number."),
-      h("div", { class: "actions" },
-        h("button", { type: "button", class: "ghost", onclick: () => goBackTo(1) }, "Back"),
-        h("button", { type: "submit", class: "primary" }, "Book"))),
+      h("div", { class: "actions" }, h("button", { type: "submit", class: "primary" }, "Book"))),
   );
 }
 
@@ -254,9 +253,7 @@ function codeStep() {
       },
     },
       h("label", {}, "Verification code", input),
-      h("div", { class: "actions" },
-        h("button", { type: "button", class: "ghost", onclick: () => goBackTo(2) }, "Back"),
-        submit)),
+      h("div", { class: "actions" }, submit)),
     h("button", { type: "button", class: "link", onclick: requestCode }, "Send a new code"),
   );
   input.focus();
@@ -272,7 +269,8 @@ function doneStep(result) {
       h("ul", {}, result.people.map((p) => h("li", {}, `${p.name} — ${p.services.join(" + ")}`))),
       totalLine()),
     h("p", {}, "A confirmation text is on its way. We'll remind you 24 hours and 1 hour before."),
-    h("p", { class: "muted" }, `${info.policy} ${info.contactText}`),
+    h("p", { class: "policy" }, info.policy),
+    h("p", { class: "muted" }, info.contactText),
     h("button", { type: "button", class: "ghost", onclick: () => location.reload() }, "Make another booking"),
   );
 }

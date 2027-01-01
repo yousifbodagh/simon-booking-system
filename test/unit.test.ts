@@ -131,7 +131,7 @@ test("the sender holds reminders in quiet hours and skips the ones it should", a
   const { sendDueReminders } = await import("../src/reminders.ts");
   const { zonedToUtc } = await import("../src/time.ts");
   const db = new DatabaseSync(":memory:");
-  db.exec(readFileSync("migrations/0001_init.sql", "utf8"));
+  db.exec(["0001_init", "0002_moved_at"].map((n) => readFileSync(`migrations/${n}.sql`, "utf8")).join("\n"));
   // Just enough of D1 for the sender.
   const prepare = (sql: string) => {
     let args: any[] = [];

@@ -1,7 +1,7 @@
 import { now } from "./db.ts";
 import type { Env } from "./env.ts";
 
-export type SmsKind = "code" | "confirmation" | "reminder_24h" | "reminder_1h";
+export type SmsKind = "code" | "confirmation" | "rescheduled" | "cancelled" | "reminder_24h" | "reminder_1h";
 
 /** Sends a text through Twilio. Returns false (and logs why) instead of throwing. */
 export async function sendSms(env: Env, to: string, body: string, kind: SmsKind): Promise<boolean> {

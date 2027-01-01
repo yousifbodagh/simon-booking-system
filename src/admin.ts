@@ -1,7 +1,7 @@
 import { getSettings, now } from "./db.ts";
 import type { Env } from "./env.ts";
 import { HttpError, json, readJson, str } from "./http.ts";
-import { bookingText } from "./messages.ts";
+import { bookingText, changeText } from "./messages.ts";
 import { normalizePhone } from "./phone.ts";
 import { createBooking, parsePeople } from "./public.ts";
 import { blocksFor, parseWindows } from "./slots.ts";
@@ -87,7 +87,49 @@ async function setStatus(env: Env, id: number, req: Request) {
     if (String(e).includes("UNIQUE constraint")) throw new HttpError(409, "That time has since been booked by someone else");
     throw e;
   }
-  return json({ ok: true });
+  // Tell the client when an upcoming appointment is cancelled or put back, if Simon asked to.
+  const change = status === "cancelled" && b.status !== "cancelled" ? "cancelled" : status === "booked" && b.status === "cancelled" ? "restored" : null;
+  let texted: boolean | null = null;
+  if (change && body.sendText === true && b.end_at > now()) {
+    texted = await textChange(env, id, change, { byBarber: cancelledBy === "barber" });
+  }
+  return json({ ok: true, texted });
+}
+
+async function textChange(env: Env, id: number, kind: "rescheduled" | "cancelled" | "restored", opts: { movedFrom?: number; byBarber?: boolean }) {
+  const s = await getSettings(env);
+  const [b] = await bookingsWhere(env, "b.id = ?", id);
+  return sendSms(env, b.phone, changeText(kind, s, b.start_at, b.people, opts), kind === "cancelled" ? "cancelled" : kind === "restored" ? "confirmation" : "rescheduled");
+}
+
+/** Moves an appointment to another day or time, keeping its length. */
+async function reschedule(env: Env, id: number, req: Request) {
+  const body = await readJson(req);
+  const s = await getSettings(env);
+  const startAt = startTime(body, s.timezone);
+  const b = await env.DB.prepare("SELECT start_at, end_at, status FROM bookings WHERE id = ?")
+    .bind(id).first<{ start_at: number; end_at: number; status: string }>();
+  if (!b) throw new HttpError(404, "Booking not found");
+  if (b.status !== "booked") throw new HttpError(400, "Only a booked appointment can be moved");
+  if (startAt === b.start_at) throw new HttpError(400, "That's already its time");
+  const length = b.end_at - b.start_at;
+  try {
+    // One transaction: free the old blocks, take the new ones, and let the reminders go out again.
+    await env.DB.batch([
+      env.DB.prepare("DELETE FROM booking_slots WHERE booking_id = ?").bind(id),
+      env.DB.prepare("INSERT INTO booking_slots (slot_at, booking_id) SELECT value, ? FROM json_each(?)")
+        .bind(id, JSON.stringify(blocksFor(startAt, length / 60))),
+      env.DB.prepare(
+        `UPDATE bookings SET start_at = ?, end_at = ?, moved_at = ?,
+         reminder_24_at = NULL, reminder_24_tries = 0, reminder_1_at = NULL, reminder_1_tries = 0 WHERE id = ?`,
+      ).bind(startAt, startAt + length, now(), id),
+    ]);
+  } catch (e) {
+    if (String(e).includes("UNIQUE constraint")) throw new HttpError(409, "That overlaps another appointment");
+    throw e;
+  }
+  const texted = body.sendText === true && startAt + length > now() ? await textChange(env, id, "rescheduled", { movedFrom: b.start_at }) : null;
+  return json({ ok: true, texted });
 }
 
 async function savePayment(env: Env, id: number, req: Request) {
@@ -122,17 +164,23 @@ async function addClient(env: Env, req: Request) {
   return json({ id: row.id });
 }
 
+/** A date and minute-of-day typed by Simon, as UTC seconds. */
+function startTime(body: Record<string, unknown>, tz: string) {
+  const minutes = Number(body.startMin);
+  if (!isDate(body.date) || !Number.isInteger(minutes) || minutes < 0 || minutes >= 1440 || minutes % 5) {
+    throw new HttpError(400, "Pick a date, and a time in 5-minute steps");
+  }
+  const startAt = zonedToUtc(body.date, minutes, tz);
+  if (startAt === null) throw new HttpError(400, "That time is skipped by the clock change");
+  return startAt;
+}
+
 /** Simon's own bookings: no code, and any time he likes as long as it doesn't overlap another. */
 async function addBooking(env: Env, req: Request, ctx: ExecutionContext) {
   const body = await readJson(req);
   const c = contact(body);
   const s = await getSettings(env);
-  const minutes = Number(body.startMin);
-  if (!isDate(body.date) || !Number.isInteger(minutes) || minutes < 0 || minutes >= 1440 || minutes % 5) {
-    throw new HttpError(400, "Pick a date, and a time in 5-minute steps");
-  }
-  const startAt = zonedToUtc(body.date, minutes, s.timezone);
-  if (startAt === null) throw new HttpError(400, "That time is skipped by the clock change");
+  const startAt = startTime(body, s.timezone);
   const people = await parsePeople(env, body.people);
   if (!(await createBooking(env, { ...c, startAt, people }))) throw new HttpError(409, "That overlaps another appointment");
   if (body.sendText === true && startAt > now()) {
@@ -314,6 +362,7 @@ export async function adminRoute(env: Env, req: Request, url: URL, ctx: Executio
   if ((n = id(/^POST \/bookings\/(\d+)\/status$/)) !== null) return setStatus(env, n, req);
   if ((n = id(/^POST \/bookings\/(\d+)\/payment$/)) !== null) return savePayment(env, n, req);
   if ((n = id(/^POST \/bookings\/(\d+)\/confirmation$/)) !== null) return sendConfirmation(env, n);
+  if ((n = id(/^POST \/bookings\/(\d+)\/reschedule$/)) !== null) return reschedule(env, n, req);
   if (route === "POST /bookings") return addBooking(env, req, ctx);
   if (route === "POST /clients") return addClient(env, req);
   if (route === "POST /clients/import") return importContacts(env, req);

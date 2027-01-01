@@ -30,3 +30,30 @@ export function bookingText(
   lines.push(kind === "reminder_1h" ? "See you soon!" : "Looking forward to seeing you!");
   return lines.join("\n");
 }
+
+/** Tells the client what Simon changed. \`movedFrom\` is the old time of a rescheduled appointment. */
+export function changeText(
+  kind: "rescheduled" | "cancelled" | "restored",
+  settings: Record<string, string>,
+  startAt: number,
+  people: { name: string }[],
+  opts: { movedFrom?: number; byBarber?: boolean } = {},
+): string {
+  const business = settings.business_name;
+  const first = people[0]?.name.trim().split(/\s+/)[0];
+  const hi = first ? `Hi ${first}!` : "Hi there!";
+  const when = describeTime(startAt, settings.timezone);
+  const lines = [
+    kind === "rescheduled"
+      ? `${hi} Your appointment with ${business} has moved from ${describeTime(opts.movedFrom!, settings.timezone)} to ${when}.`
+      : kind === "restored"
+        ? `${hi} Good news: your appointment with ${business} on ${when} is back on.`
+        : opts.byBarber
+          ? `${hi} So sorry, ${business} had to cancel your appointment on ${when}.`
+          : `${hi} Your appointment with ${business} on ${when} has been cancelled.`,
+  ];
+  if (kind !== "cancelled" && settings.address_in_confirmation === "1" && settings.full_address) lines.push(`Address: ${settings.full_address}`);
+  if (settings.contact_text) lines.push(settings.contact_text);
+  lines.push(kind === "cancelled" ? "Hope to see you again soon!" : "Looking forward to seeing you!");
+  return lines.join("\n");
+}

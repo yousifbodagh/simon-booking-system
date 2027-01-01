@@ -63,7 +63,7 @@ button:active { transform: scale(.97); }
 button:disabled { opacity: .45; cursor: wait; }
 .primary { background: var(--accent); color: #fff; font-weight: 600; box-shadow: 0 6px 18px rgb(0 113 227 / .28), inset 0 1px 0 rgb(255 255 255 / .25); }
 .wide { width: 100%; color: var(--accent); }
-.back { display: inline-block; margin: -.35rem 0 .6rem; font-size: .95rem; }
+.back { display: inline-block; margin: 0 0 1rem; padding: .5rem 1.05rem; font-size: .95rem; font-weight: 600; color: var(--accent); background: var(--accent-soft); }
 .link { background: none; padding: .25rem 0; color: var(--accent); border-radius: 6px; }
 .actions { display: flex; justify-content: flex-end; align-items: center; gap: .6rem; margin-top: 1.1rem; flex-wrap: wrap; }
 .actions .primary { flex: 1; }
@@ -108,7 +108,8 @@ dialog::backdrop { background: rgb(20 22 40 / .28); -webkit-backdrop-filter: blu
 dialog h2 { font-size: 1.3rem; margin-bottom: .6rem; }
 dialog .actions { flex-direction: column-reverse; align-items: stretch; }
 dialog .actions .primary { flex: none; }
-.policy-text { font-size: 1.05rem; }
+.policy-text, .policy { color: var(--danger); font-weight: 700; }
+.policy-text { font-size: 1.15rem; }
 
 @media (prefers-reduced-transparency: reduce) {
   :root { --glass: #fff; --glass-strong: #fff; }

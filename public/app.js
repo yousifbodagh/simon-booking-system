@@ -75,11 +75,13 @@ function servicesStep() {
   const total = h("p", { class: "total" });
   const updateTotal = () => (total.textContent = totalMinutes() ? `Total: ${totalMinutes()} minutes${price(totalPrice())}` : "");
 
+  // Booking just for yourself needs no name here: it's asked once, with your details.
+  const group = state.people.length > 1;
   const people = state.people.map((person, i) =>
     h("fieldset", { class: "person" },
-      h("legend", {}, i === 0 ? "You" : `Person ${i + 1}`),
+      group && h("legend", {}, i === 0 ? "You" : `Person ${i + 1}`),
       i > 0 && h("button", { type: "button", class: "link remove", onclick: () => { state.people.splice(i, 1); servicesStep(); } }, "Remove"),
-      h("label", {}, i === 0 ? "Your name" : "Their name",
+      group && h("label", {}, i === 0 ? "Your name" : "Their name",
         h("input", {
           value: i === 0 ? state.name : person.name, maxLength: 60, autocomplete: i === 0 ? "name" : "off",
           oninput: (e) => (i === 0 ? (state.name = e.target.value) : (person.name = e.target.value)),
@@ -107,7 +109,7 @@ function servicesStep() {
       h("button", {
         type: "button", class: "primary",
         onclick: () => {
-          if (state.people.some((p, i) => !personName(p, i))) return showError("Add a name for each person.");
+          if (state.people.length > 1 && state.people.some((p, i) => !personName(p, i))) return showError("Add a name for each person.");
           if (state.people.some((p) => !p.serviceIds.length)) return showError("Choose at least one service for each person.");
           if (totalMinutes() > info.maxMinutes) return showError("That's too long for one booking. Please split it up.");
           loadTimes();
@@ -163,7 +165,7 @@ function summary() {
   return h("div", { class: "summary" },
     h("strong", {}, `${day(state.startAt, info.timezone)} at ${time(state.startAt, info.timezone)}`),
     h("ul", {}, state.people.map((p, i) =>
-      h("li", {}, `${personName(p, i)} — ${p.serviceIds.map((id) => service(id).name).join(" + ")}${price(priceOf(p.serviceIds))}`))),
+      h("li", {}, `${state.people.length > 1 ? `${personName(p, i)} — ` : ""}${p.serviceIds.map((id) => service(id).name).join(" + ")}${price(priceOf(p.serviceIds))}`))),
     totalLine());
 }
 
